@@ -43,4 +43,31 @@ uv run python eval/score.py onsets ONSETS.csv REF.csv --window 0.025 [--threshol
 
 Pitch follows the MIREX convention: frames the decoder calls unvoiced still report their held pitch as a negative frequency, so RPA and RCA measure the pitch track independently of the voicing decision. Onset scores pool true positives, estimates and references over all files (`F`) and also average per-file F (`F_macro`). `--threshold` re-picks candidates by strength alone, without the refractory and continuation rules of the default pick, so threshold sweeps need no re-analysis.
 
+## Week 0 listening test
+
+```bash
+cargo build --release -p takedown-cli
+cd research
+uv run python week0/render.py TAKE.wav
+open out/week0/TAKE/index.html
+```
+
+`week0/render.py` plays a take through three palettes synthesised in `week0/sketch.py` (rubber, crushed, struck), three dice rolls each, and writes them with a listening page to `out/week0/<take>/`. It is throwaway Python: the first sound in the project, built to find out whether sounds designed here and driven by a mouth are exciting before the Rust engine exists. Both files' docstrings say how a take becomes hits and a phrase, and what each voice is.
+
+**Listening.** Open `index.html` from disk. One transport plays the take or any render; click a row or press its number to switch without losing your place, space to play and pause, arrows to skip. "Blind" hides the names and shuffles the order. Mark each render (would use, close, no), tick the ones you could not have made another way, write notes, and "Copy verdict" gives text to paste back. One row is a control: the same hit times with every hit's loudness, brightness, length and role swapped for another hit's. If the control sounds as good as the real render, the performance is not coming through.
+
+**What it is not.** No bus effects, mono, and levels matched to -16 LUFS for fair comparison; judge it in a session with your usual master chain as well. Roles (kick, snare, hat) are guessed without teaching and are right about 61% of the time on AVP, though 92% of kicks are found.
+
+**The decision.** If nothing excites you, the plan says stop. If something does, say what: which stretch, which palette, what made it work.
+
+`week0/precheck.py` is the earlier version of this test: it writes drum MIDI and MPE for your own synths instead of audio (`fills` and `hums` subcommands; teach takes with `--kick --snare --hat` raise role accuracy to about 73%). It still works and nothing depends on it.
+
+## Listening check
+
+```bash
+uv run python eval/listen.py TAKE.wav --zoom 55:61 --zoom 118:128
+```
+
+For takes with no annotation, such as the founder's own. Runs `takedown analyze` and writes to `out/listen/<take>/` a plot (`check.png`: picked onsets over the waveform and the decoded pitch, for the whole take and each `--zoom START:END` in seconds) and two stems with the take's length and rate: `onset-clicks.wav` (a blip per picked onset) and `pitch-sine.wav` (a sine on the voiced f0). Put both under the take at the start of a Reaper project and listen for clicks with no hit, hits with no click, and a sine that jumps or sounds where nothing is sung.
+
 The local-only sets from `docs/research/08` §7 (MIR-1K, MDB-stem-synth, MedleyDB-Pitch) are not fetched: their licences rule out redistribution and CI.
