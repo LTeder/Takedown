@@ -80,6 +80,16 @@ uv run python week0/diversity.py out/week0/TAKE-loop out/week0/TAKE-r3 --skip mo
 
 `week0/diversity.py` measures how unlike each other a set of renders is, by timbre (MFCC Gaussians, Mandel and Ellis 2005) and motion (fluctuation patterns, Pampalk 2006), and picks the subset most unlike each other; its docstring explains the scale. Loops now wrap: tails past the last bar ring into the first on repeat.
 
+**Round 4: the take as a piece.** The founder, on round 3: "I'm getting tired of this beat and wish there were some more abstract sections." The take is a suite (beatboxing, hums, a whistle, a noise passage), so round 4 renders all of it, compressed to about 40 bars at the performed tempo. Each beat section brings its own pattern from that part of the take, and the hums, whistle and noise become abstract sections in each palette's world (`render_section` in the palette).
+
+```bash
+uv run python week0/form.py TAKE.wav --palettes formula:2 pulsar:2 prepared:2 breath:1 \
+    --piece "mix=beat:formula:2/pulsar:2;hum:breath:1;whistle:prepared:2;noise:chaos:2"
+uv run python week0/sections.py out/week0/TAKE-form/form.pkl out/week0/TAKE-form/mouth.wav out/week0/TAKE-form/formula.wav --png look.png
+```
+
+`week0/form.py` labels every frame of the take (beat, hum, whistle, noise, gap) from the evidence, joins the labels into sections, gives each section whole bars, and builds what each needs; its docstring has the rules and thresholds. `--from-form` reuses a saved form, `--only` renders some kinds of section and leaves the rest silent. `week0/sections.py` measures a piece section by section (level, balance, events per second, whether the render follows the sung notes) and draws each section with the notes on top.
+
 `week0/precheck.py` is the earlier version of this test: it writes drum MIDI and MPE for your own synths instead of audio (`fills` and `hums` subcommands; teach takes with `--kick --snare --hat` raise role accuracy to about 73%). It still works and nothing depends on it.
 
 ## Listening check
