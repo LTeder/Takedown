@@ -23,8 +23,21 @@ The loop is played as performed, plus ratchets: hats that are strong or
 dense become 32nd-note chirp trains with alternating direction; once or twice
 in a 4-bar half, the last kick before a downbeat becomes a "rewind" (its
 chirp reversed in time, an up-chirp that swallows into the downbeat). Bars 5-8
-raise the dispersion bar by bar: longer chains, coefficients closer to 1,
-more scatter between sections, a wilder spring, longer trains.
+raise the dispersion bar by bar (longer chains, coefficients closer to 1, more
+scatter between sections, a wilder spring, longer trains) and change the
+register: brightness leans up, the snare spring is tuned an octave higher with
+a harder crack, an up-chirp kick rides every kick, the bass string is driven
+harder, scooped more and doubled an octave up, and each bar's events are given one
+gain (the same for every voice in the bar, set from the first render) so the
+second half is never quieter than the first.
+
+Three settings of the same device (params(rng) picks one, then jitters; roll 1
+is the first). "asis" plays the performance as played. "half" plays it in
+half-time (snare on beat 3, kicks on one and the pickup, hats on every other
+8th, ratchets only in the fill bars) with slower, longer sweeps and a darker
+spring. "poly" keeps the performance and lays a second metre over it (a chirp
+train every five 16ths, snare echoes a fifth up three 16ths later, kick ghosts)
+with a short, tonal kick, a high bare spring and a plucky bass.
 """
 
 from __future__ import annotations
@@ -180,7 +193,7 @@ def kick_chirp(h, p: dict, rng, disp: float, wild: float, n: int) -> np.ndarray:
     x = filt(x, "hp", 26.0, 0.7, SR)
     N = int(round(p["kick_n"] * disp * (0.85 + 0.3 * v)))
     a = coeffs(N, min(0.9975, p["kick_a"] + 0.004 * (disp - 1) * 3), wild, rng, lo=0.9, hi=0.9975)
-    return ap_chain(x, a)
+    return ap_chain(x, a * p["kick_sign"])
 
 
 def flatten(y: np.ndarray, power: float, win: float = 0.012) -> np.ndarray:
@@ -195,14 +208,14 @@ def kick(h, p: dict, rng, disp: float, wild: float, midi: int, n: int = int(0.5 
     v, b = h.vel, h.bright
     y = flatten(kick_chirp(h, p, rng, disp, wild, n), p["kick_flat"])
     f0 = hz(midi - 12)
-    while f0 < 42.0:
+    while f0 < p["kick_floor"]:
         f0 *= 2
     u = float(np.clip((b - 0.5) * 2.0, 0.0, 1.0))  # the performed brightness opens the upper partials of the ring
     ring = (1.0 + 1.2 * (1 - u)) * filt(y, "bp", f0, p["kick_q"], SR) + (0.25 + 1.5 * u) * filt(y, "bp", 2 * f0, p["kick_q"], SR) + (0.1 + 1.6 * u) * filt(y, "bp", 3 * f0, p["kick_q"], SR) + 1.2 * u * filt(y, "bp", 5 * f0, p["kick_q"], SR)
     ring = ring / (np.abs(ring).max() + 1e-9)
     z = y + p["kick_ring"] * (1.5 - b) * ring
     z = np.tanh((p["kick_drive"] + 3.0 * v) * z / (np.abs(z).max() + 1e-9))
-    z = filt(z, "hp", 30.0, 0.7, SR)
+    z = filt(z, "hp", p["kick_hp"], 0.7, SR)
     t = np.arange(n) / SR
     z *= np.exp(-t / p["kick_decay"])
     return norm(fade_out(z, int(0.01 * SR)))
@@ -237,7 +250,7 @@ def snare(h, p: dict, rng, disp: float, wild: float, midi: int) -> np.ndarray:
     crack = np.tanh(2.0 * crack / (np.abs(crack).max() + 1e-9))
     # spring on the bass note
     f_sn = hz(midi + p["snare_interval"])
-    while f_sn > 330:
+    while f_sn > p.get("snare_fold", 330):
         f_sn /= 2
     M = int(round(p["spring_m"] * (0.8 + 0.4 * disp)))
     lpc = float(np.clip(0.3 - 0.22 * b, 0.06, 0.3))
@@ -296,9 +309,9 @@ def hat(h, p: dict, rng, disp: float, wild: float, up: bool) -> np.ndarray:
     return norm(fade_out(fade_in(y, 24), int(0.0025 * SR)))
 
 
-def bass_note(midi: int, dur: float, vel: float, brt: float, p: dict, rng, disp: float, wild: float) -> np.ndarray:
+def bass_note(midi: int, dur: float, vel: float, brt: float, p: dict, rng, disp: float, wild: float, up: bool = False) -> np.ndarray:
     """Karplus-Strong with an allpass chain in the loop, tuned to the note."""
-    f0 = hz(midi - 12 if midi >= 42 else midi)  # an octave under the hummed note, so the string's body sits under 100 Hz
+    f0 = hz(midi - 12 if (midi >= 42 and not up) else midi)  # an octave under the hummed note, so the string's body sits under 100 Hz
     t60 = float(np.clip(dur * 0.9 + 0.05, 0.12, 1.0))
     n = int((dur + 0.12) * SR)
     x = np.zeros(n)
@@ -320,30 +333,61 @@ def bass_note(midi: int, dur: float, vel: float, brt: float, p: dict, rng, disp:
 
 # ------------------------------------------------------------------ the loop
 
+BASE = dict(variant="asis", kick_n=70, kick_a=0.978, kick_q=7.0, kick_ring=0.9, kick_flat=0.55, kick_drive=2.0, kick_decay=0.17,
+            snare_crack_n=22, snare_crack_a=0.8, snare_crack=0.9, snare_interval=12, spring_m=26, spring_a=0.62,
+            spring_t60=1.1, snare_dive=0.12, bass_scoop=0.05, hat_T=0.007, hat_lo=2600.0, hat_hi=10500.0, bass_click_n=20, bass_m=8, bass_a=0.45, bass_drive=1.2,
+            hat_vel=0.6, zip_every=1, rewind_bars=(3, 5, 7), disp_ramp=0.35, wild_ramp=0.02, ratchet_up=0.0, bass_gain=1.0,
+            ratchet_bars=None, kick_sign=1.0, kick_hp=30.0, snare_fold=330, bass_oct=False, kick_floor=42.0, bright_add=0.0, hat_gain=1.0, half_time=False, poly=False, bright_lift=0.8, zip_kick=3.0, snare_fold2=660, bass_up=0.4, drive_ramp=0.35, hat_lift=0.3, scoop_ramp=2.0, level_floor=1.0)
+
+# two other settings of the same device; each changes what the loop is built on as well as the sound
+HALF = dict(variant="half", half_time=True, bright_add=0.0, ratchet_bars=(3, 7), kick_n=46, kick_a=0.9895, kick_q=5.0, kick_ring=1.1, kick_flat=0.4, kick_drive=2.6,
+            kick_decay=0.2, snare_crack_n=12, snare_crack_a=0.9, snare_crack=1.2, bass_gain=0.3, snare_interval=19, spring_m=34, spring_a=0.7, spring_t60=0.8,
+            snare_dive=0.2, bass_m=13, bass_a=0.68, bass_scoop=0.02, bass_drive=1.6, hat_T=0.02, hat_lo=1800.0, hat_hi=7000.0, rewind_bars=(3, 7),
+            zip_every=2)
+POLY = dict(variant="poly", poly=True, bass_oct=False, hat_lift=0.1, bass_gain=0.9, kick_hp=32.0, bright_add=0.3, hat_gain=9.5, snare_fold=660, kick_n=22, kick_a=0.93, kick_q=8.0, kick_ring=2.6, kick_flat=0.3, kick_drive=3.0, kick_decay=0.18,
+            snare_crack_n=34, snare_crack_a=0.7, snare_crack=2.2, snare_interval=24, spring_m=8, spring_a=0.3, spring_t60=1.3,
+            snare_dive=0.06, bass_m=4, bass_a=0.3, bass_scoop=0.09, bass_drive=2.4, hat_T=0.0035, hat_lo=3400.0, hat_hi=12000.0, hat_vel=0.45,
+            rewind_bars=(2, 5, 6), ratchet_up=1.0)
+
 
 def params(rng) -> dict:
-    d = dict(kick_n=70, kick_a=0.978, kick_q=7.0, kick_ring=0.9, kick_flat=0.55, kick_drive=2.0, kick_decay=0.17,
-             snare_crack_n=22, snare_crack_a=0.8, snare_crack=0.9, snare_interval=12, spring_m=26, spring_a=0.62,
-             spring_t60=1.1, snare_dive=0.12, bass_scoop=0.05, hat_T=0.007, hat_lo=2600.0, hat_hi=10500.0, bass_click_n=20, bass_m=8, bass_a=0.45, bass_drive=1.2,
-             hat_vel=0.6, zip_every=1, rewind_bars=(3, 5, 7), disp_ramp=0.35, wild_ramp=0.02, ratchet_up=0.0, bass_gain=1.0)
+    d = dict(BASE)
     if rng is None:
         return d
-    d.update(kick_n=int(rng.integers(40, 66)), kick_a=rng.uniform(0.972, 0.985), kick_q=rng.uniform(5, 11),
-             kick_ring=rng.uniform(0.6, 1.3), kick_flat=rng.uniform(0.2, 0.5), kick_drive=rng.uniform(1.5, 3.0), kick_decay=rng.uniform(0.13, 0.24),
-             snare_crack_n=int(rng.integers(14, 34)), snare_crack_a=rng.uniform(0.7, 0.88),
-             snare_interval=int(rng.choice([12, 19, 7, 24])), spring_m=int(rng.integers(18, 38)),
-             spring_a=rng.uniform(0.5, 0.74), spring_t60=rng.uniform(0.8, 1.5), snare_dive=rng.uniform(0.06, 0.22), bass_scoop=rng.uniform(0.02, 0.09), hat_T=rng.uniform(0.005, 0.011), hat_lo=rng.uniform(1800, 3600), hat_hi=rng.uniform(8000, 12500),
-             bass_m=int(rng.integers(5, 12)), bass_a=rng.uniform(0.3, 0.62),
-             bass_drive=rng.uniform(1.2, 2.6), hat_vel=rng.uniform(0.5, 0.68), zip_every=int(rng.choice([1, 2])),
-             rewind_bars=([(1, 3, 5, 7), (3, 6, 7), (2, 3, 7), (3, 5, 6, 7)][int(rng.integers(0, 4))]),
-             disp_ramp=rng.uniform(0.22, 0.4), wild_ramp=rng.uniform(0.015, 0.035), ratchet_up=1.0)
+    pick = rng.choice(["asis", "half", "poly"], p=[0.2, 0.4, 0.4])
+    d.update({"asis": {}, "half": HALF, "poly": POLY}[str(pick)])
+    for k in ("kick_a", "kick_q", "kick_ring", "kick_drive", "kick_decay", "snare_crack_a", "spring_a", "spring_t60", "snare_dive", "bass_scoop",
+              "bass_a", "bass_drive", "hat_T", "hat_lo", "hat_hi", "disp_ramp", "wild_ramp", "kick_flat"):
+        d[k] = d[k] * rng.uniform(0.88, 1.12)
+    d["kick_a"] = min(d["kick_a"], 0.9965)
+    d["spring_a"] = min(d["spring_a"], 0.85)
+    d["kick_n"] = int(d["kick_n"] * rng.uniform(0.85, 1.15))
+    d["snare_crack_n"] = int(d["snare_crack_n"] * rng.uniform(0.85, 1.15))
+    d["spring_m"] = int(d["spring_m"] * rng.uniform(0.85, 1.15))
+    d["bass_m"] = max(3, int(d["bass_m"] * rng.uniform(0.85, 1.15)))
+    d["zip_every"] = int(rng.choice([1, 2])) if d["variant"] != "half" else 2
+    if d["variant"] == "asis":
+        d["ratchet_up"] = 1.0
+        d["rewind_bars"] = [(1, 3, 5, 7), (3, 6, 7), (2, 3, 7), (3, 5, 6, 7)][int(rng.integers(0, 4))]
     return d
+
+
+class _H:
+    """A hit as the voices see it, possibly moved in time or brightened."""
+
+    def __init__(self, h, slot, bright=None, vel=None):
+        self.slot = slot
+        self.sample = h.sample
+        self.role = h.role
+        self.src = h.src
+        self.mouth = h.mouth
+        self.vel = h.vel if vel is None else vel
+        self.bright = h.bright if bright is None else bright
 
 
 def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     assert loop.sr == SR
     n = loop.n
-    out = np.zeros(n + TAIL)
     six, sw = loop.sixteenth, loop.swing
 
     def slot_s(i: float) -> int:
@@ -370,13 +414,38 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
                 cur = b.midi
         return cur
 
-    def put(y: np.ndarray, s: int, g: float) -> None:
-        y = y[: len(out) - s]
-        out[s : s + len(y)] += y * g
+    pS = dict(p, snare_fold=max(p["snare_fold2"], p["snare_fold"]), snare_crack=p["snare_crack"] * 1.8)  # the second half tunes the spring an octave higher
+    ev: list = []  # (start sample, audio, gain, bar): mixed twice, the second time with the level of bars 5-8 matched to bars 1-4
 
-    hits = sorted(loop.hits, key=lambda h: h.sample)
+    def put(y: np.ndarray, s: int, g: float, bar: int) -> None:
+        ev.append((s, y, g, bar))
+
+    # ---- what the loop is built on: the performance as played, in half-time, or with a second metre on top
+    src = sorted(loop.hits, key=lambda h: h.sample)
+    hits: list = []
+    for h in src:
+        m = h.slot % 16
+        bar = bar_of(h.slot)
+        if p["half_time"]:
+            if h.role == "kick":
+                if m not in (0, 7) and bar not in (3, 7):
+                    continue
+                hits.append(h)
+            elif h.role == "snare":
+                if bar in (3, 7):
+                    hits.append(h)
+                elif m == 12:
+                    q = _H(h, h.slot - 4)
+                    q.sample = h.sample + slot_s(h.slot - 4) - slot_s(h.slot)
+                    hits.append(q)
+            else:
+                if m in (2, 10) or bar in (3, 7):
+                    hits.append(h)
+        else:
+            hits.append(h)
     kicks = [h for h in hits if h.role == "kick"]
     hats = [h for h in hits if h.role == "hat"]
+    src_hats = [h for h in src if h.role == "hat"]
 
     # which kicks become rewinds: the last kick of the listed bars at or after beat 3
     rew = {}
@@ -393,21 +462,35 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         s0 = h.sample
         midi = note_at(s0)
         rng = np.random.default_rng([roll, {"kick": 0, "snare": 1, "hat": 2}[h.role], h.src & 0xFFFFF])
+        hh = _H(h, h.slot, bright=float(np.clip(h.bright + p["bright_add"] + p["bright_lift"] * (0.4 * (bar - 3) if bar >= 4 else 0.0), 0.0, 1.0)))
         if h.role == "kick":
             if id(h) in rew:
                 end = slot_s(rew[id(h)])
                 if end > s0 + int(0.05 * SR):
-                    put(rewind(h, p, rng, disp, wild, end - s0), s0, LEVEL["kick"] * 0.9)
+                    put(rewind(hh, p, rng, disp, wild, end - s0), s0, LEVEL["kick"] * 0.9, bar)
                     continue
-            put(kick(h, p, rng, disp, wild, midi), s0, LEVEL["kick"] * vel_gain(h.vel))
+            yk = kick(hh, p, rng, disp, wild, midi)
+            put(yk, s0, LEVEL["kick"] * vel_gain(h.vel), bar)
+            if p["poly"]:  # a ghost of the same kick a 16th and a half later (three against two)
+                put(yk, s0 + slot_s(h.slot + 1.5) - slot_s(h.slot), LEVEL["kick"] * 0.6 * vel_gain(h.vel), bar)
+            if bar >= 4 and p["zip_kick"] > 0:  # second half: an up-chirp rides every kick, the sweeps cross
+                zr = np.random.default_rng([roll, 66, h.src & 0xFFFFF])
+                pu = dict(p, kick_sign=-p["kick_sign"], kick_ring=0.1, kick_decay=0.1, kick_hp=120.0)
+                put(kick(hh, pu, zr, disp, wild, midi, n=int(0.3 * SR)), s0, LEVEL["kick"] * p["zip_kick"] * 0.25 * (bar - 3) * vel_gain(h.vel), bar)
         elif h.role == "snare":
-            put(snare(h, p, rng, disp, wild, midi), s0, LEVEL["snare"] * vel_gain(h.vel))
+            put(snare(hh, pS if bar >= 4 else p, rng, disp, wild, midi), s0, LEVEL["snare"] * vel_gain(h.vel), bar)
+            if p["poly"]:  # an echo three 16ths later, a fifth up: the second metre
+                se = _H(h, h.slot + 3, bright=hh.bright, vel=h.vel * 0.8)
+                put(snare(se, p, np.random.default_rng([roll, 11, h.src & 0xFFFFF]), disp, wild, midi + 7), s0 + slot_s(h.slot + 3) - slot_s(h.slot), LEVEL["snare"] * 0.8 * vel_gain(h.vel), bar)
         else:
             near = any(o is not h and abs(o.slot - h.slot) <= 2 for o in hats)
             strong = h.vel >= p["hat_vel"] or h.bright > 0.97
-            lvl = LEVEL["hat"] * vel_gain(h.vel)
-            if strong or (near and bar >= 4):
+            lvl = LEVEL["hat"] * p["hat_gain"] * vel_gain(h.vel) * (1.0 + p["hat_lift"] * max(0, bar - 3))
+            rb = p["ratchet_bars"]
+            if (rb is None or bar in rb) and (strong or (near and bar >= 4)):
                 nrep = 2 if bar < 4 else (3 if bar < 6 else 4)
+                if p["poly"]:
+                    nrep += 1
                 step = 0.5
                 nxt = [o.slot for o in hats if o.slot > h.slot]
                 if nxt:
@@ -417,19 +500,30 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
                     up = (j % 2 == 0) if (p["ratchet_up"] == 0 or (h.slot // 4) % 2 == 0) else (j % 2 == 1)
                     g = lvl * (1.0 if j == 0 else 0.55 + 0.1 * j)
                     r2 = np.random.default_rng([roll, 7, h.src & 0xFFFFF, j])
-                    put(hat(h, p, r2, disp, wild, up), s, g)
+                    put(hat(hh, p, r2, disp, wild, up), s, g, bar)
             else:
-                put(hat(h, p, rng, disp, wild, True), s0, lvl)
+                put(hat(hh, p, rng, disp, wild, True), s0, lvl, bar)
+
+    # polymetric: a chirp train in groups of five 16ths against the bar of sixteen
+    if p["poly"] and src_hats:
+        rr = np.random.default_rng([roll, 5])
+        for k in range(0, 128, 5):
+            bar = bar_of(k)
+            f = _H(src_hats[0], k, bright=float(rr.uniform(0.2, 0.9)), vel=0.45)
+            f.mouth = np.zeros(0)
+            f.src = 5000 + k
+            for j in range(3 + (bar >= 4)):
+                put(hat(f, p, np.random.default_rng([roll, 6, k, j]), disp_of(bar) * 1.4, wild_of(bar), j % 2 == 0), slot_s(k + 0.5 * j), LEVEL["hat"] * 0.5 * (1 - 0.15 * j), bar)
 
     # bars 5-8: a slow zip, a long down-chirp, leans into each backbeat from the 16th before it
     for h in hits:
-        if h.role == "snare" and bar_of(h.slot) >= 4 and (h.slot % 16) in (4, 12) and (h.slot // 16) % p["zip_every"] == 0:
+        if h.role == "snare" and bar_of(h.slot) >= 4 and (h.slot % 16) in (4, 8, 12) and (h.slot // 16) % p["zip_every"] == 0:
             zh = type("H", (), {})()
             zh.vel, zh.bright, zh.mouth = 0.6, 0.35, np.zeros(0)
             bar = bar_of(h.slot)
             zr = np.random.default_rng([roll, 55, h.slot])
-            s_z = slot_s(h.slot - 1)
-            put(hat(zh, p, zr, disp_of(bar) * 2.6, wild_of(bar), False), s_z, LEVEL["hat"] * 0.8)
+            s_z = h.sample + slot_s(h.slot - 1) - slot_s(h.slot)
+            put(hat(zh, p, zr, disp_of(bar) * 2.6, wild_of(bar), False), s_z, LEVEL["hat"] * 0.8 * vel_gain(h.vel), bar)
 
     # synthetic rewinds where the founder has no late kick in that bar
     for key, end_slot in rew.items():
@@ -440,19 +534,42 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
             fake = type("H", (), {})()
             fake.vel, fake.bright, fake.mouth = 0.75, 0.6, (kicks[0].mouth if kicks else np.zeros(0))
             rng = np.random.default_rng([roll, 99, bar])
-            put(rewind(fake, p, rng, disp_of(bar), wild_of(bar), end - s0), s0, LEVEL["kick"] * 0.8)
+            put(rewind(fake, p, rng, disp_of(bar), wild_of(bar), end - s0), s0, LEVEL["kick"] * 0.8, bar)
 
-    # the bass: one string per hum note, cut at the next
+    # the bass: one string per hum note, cut at the next; later bars drive the string harder
     for i, b in enumerate(bass):
         bar = bar_of(b.start / (six * SR))
         disp, wild = disp_of(bar), wild_of(bar)
         dur = (b.end - b.start) / SR
-        y = bass_note(b.midi, dur, b.vel, b.brt, p, np.random.default_rng([roll, 3, i]), disp, wild)
+        pb = dict(p, bass_drive=p["bass_drive"] * (1.0 + p["drive_ramp"] * max(0, bar - 3)), bass_scoop=p["bass_scoop"] * (1.0 + p["scoop_ramp"] * max(0, bar - 3)))
+        y = bass_note(b.midi, dur, b.vel, min(1.0, b.brt + p["bright_lift"] * 0.3 * max(0, bar - 3)), pb, np.random.default_rng([roll, 3, i]), disp, wild, up=p["bass_oct"])
         gap = (bass[i + 1].start - b.start) if i + 1 < len(bass) else len(y)
         if gap < len(y):
             y = fade_out(y[: gap + 128].copy(), 128)
-        put(y, b.start, LEVEL["bass"] * p["bass_gain"] * (0.6 + 0.4 * b.vel))
+        put(y, b.start, LEVEL["bass"] * p["bass_gain"] * (0.6 + 0.4 * b.vel), bar)
+        if bar >= 4 and p["bass_up"] > 0:  # second half: the same string an octave up rides on top, the sub stays
+            yu = bass_note(b.midi, dur, b.vel, min(1.0, b.brt + 0.3), pb, np.random.default_rng([roll, 4, i]), disp, wild, up=True)
+            if gap < len(yu):
+                yu = fade_out(yu[: gap + 128].copy(), 128)
+            put(yu, b.start, LEVEL["bass"] * p["bass_up"] * min(0.6, 0.2 * (bar - 3)) * (0.6 + 0.4 * b.vel), bar)
 
+    def mix(bar_gain) -> np.ndarray:
+        out = np.zeros(n + TAIL)
+        for s, y, g, bar in ev:
+            if s >= len(out):
+                continue
+            y = y[: len(out) - s]
+            out[s : s + len(y)] += y * g * bar_gain[bar]
+        return out
+
+    gains = np.ones(8)
+    out = mix(gains)
+    bl = int(round(slot_s(16)))
+    rms = np.array([np.sqrt(np.mean(out[slot_s(16 * b) : slot_s(16 * b) + bl] ** 2)) + 1e-9 for b in range(8)])
+    ref = float(np.mean(rms[:4])) * p["level_floor"]
+    for b in range(4, 8):  # the second half keeps at least the level of the first
+        gains[b] = float(np.clip(ref / rms[b], 1.0, 2.2))
+    out = mix(gains)
     out = out - out.mean()
     return out / (np.abs(out).max() + 1e-9) * 0.9
 
@@ -467,7 +584,7 @@ def _stub(h, p, rng, sr):
 
 PALETTE = sketch.Palette(
     name="chirp",
-    blurb="Every hit is a click stretched into a sweep: falling-chirp kicks, springy snares tuned to the bass, zipping hat ratchets and rewinds into the downbeat, wilder in bars 5-8.",
+    blurb="Every hit is a click smeared into a sweep: falling kicks, springy snares, zipping hats. Roll 2 lays a five-beat chirp train across the groove.",
     hits={"kick": _stub, "snare": _stub, "hat": _stub},
     phrase=phrase,
     params=params,

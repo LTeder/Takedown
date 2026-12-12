@@ -70,6 +70,16 @@ uv run python week0/measure.py out/week0/TAKE-loop   # numbers per render, since
 
 `week0/loop.py` finds the tempo and swing of the beatboxed stretches, takes the tightest two bars as the pattern and another two as a fill, names the snare by what lands on beats 2 and 4, turns the most melodic hummed phrase into a bassline in its key that plucks on the kicks, and renders 8 bars through each palette, next to your own sounds re-sequenced into the same loop. Palettes are the three round-1 ones in `week0/sketch.py` plus one module per palette in `week0/palettes/`; a palette can also render the whole loop itself (pattern transformations, plugin hosting). `week0/measure.py` explains its columns in its docstring: they catch broken, smeared or performance-deaf renders, and say nothing about whether a render sounds good.
 
+**Round 3: six ideas.** The founder heard round 2's renders as too similar; measured, they differed in timbre but shared one pattern, one groove and one bass, so their motion was nearly identical. Round 3's palettes each bring their own sound world and their own way of using the take: `prepared` (prepared-piano strings struck by the mouth hits), `chirp` (dispersion: allpass chains and spring resonators), `formula` (bytebeat on the 16th grid), `chaos` (feedback networks, half-time), `breath` (the take's own breath and room noise as a tuned bed), `pulsar` (pulse trains sweeping from roll into pitch). Each one's second roll is a sibling with a different relationship to the groove, not a nudge of the first.
+
+```bash
+uv run python week0/loop.py TAKE.wav --from-loop out/week0/TAKE-loop/loop.pkl --out out/week0/TAKE-r3 \
+    --palettes crushed:1 prepared:2 chirp:2 formula:2 chaos:2 breath:2 pulsar:2
+uv run python week0/diversity.py out/week0/TAKE-loop out/week0/TAKE-r3 --skip mouth-kit --pick 6
+```
+
+`week0/diversity.py` measures how unlike each other a set of renders is, by timbre (MFCC Gaussians, Mandel and Ellis 2005) and motion (fluctuation patterns, Pampalk 2006), and picks the subset most unlike each other; its docstring explains the scale. Loops now wrap: tails past the last bar ring into the first on repeat.
+
 `week0/precheck.py` is the earlier version of this test: it writes drum MIDI and MPE for your own synths instead of audio (`fills` and `hums` subcommands; teach takes with `--kick --snare --hat` raise role accuracy to about 73%). It still works and nothing depends on it.
 
 ## Listening check

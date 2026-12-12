@@ -1,6 +1,6 @@
 # Status
 
-*2026-10-21, after the first unattended session (steps 1 to 6 of the kickoff list); updated 2026-11-09 with the founder's first take and review, and 2026-11-10 with the sound sketch and the re-evaluation. Newest first in "Next"; numbers are reproducible with `research/README.md`.*
+*2026-10-21, after the first unattended session (steps 1 to 6 of the kickoff list); updated 2026-11-09 with the founder's first take and review, and 2026-11-10 with the sound sketch and the re-evaluation, and 2026-12-12 with round 3 of the listening test. Newest first in "Next"; numbers are reproducible with `research/README.md`.*
 
 ## Done
 
@@ -11,7 +11,7 @@
 | 3 | Core types from a judge panel (3 designs, 3 adversarial judges, synthesis), then implemented: time base, keys, seed tree, ControlTrack, views, edits, Take, Evidence and `.tkev`, interpretations, layers, project and migrations in `core`; the render contract (backend trait, segment plan, driver, offline render, testkit) in `render::contract` | `docs/design/core-types.md`, `crates/core`, `crates/render` |
 | 4 | DSP evidence: pYIN candidates, separate pitch and voicing Viterbi with an octave-jump penalty, A-weighted loudness, centroid (Hz and harmonic units), tilt, smoothed CPP, SuperFlux onsets with energy backtracking; conversion to core `Evidence` | `crates/evidence` |
 | 5 | `takedown analyze` (per-frame CSV plus onset candidates); `research/eval/score.py` scoring with mir_eval | `crates/cli`, `research/eval` |
-| 6 | GitHub Actions: fmt, clippy, build, test on macOS and Windows; weekly `cargo update` canary; toolchain pinned to 1.99.1 after the first run showed CI's newer clippy | `.github/workflows/ci.yml`, `rust-toolchain.toml` |
+| 6 | GitHub Actions: fmt, clippy, build, test on macOS and Windows; weekly `cargo update` canary; toolchain pinned to the latest stable (1.100.1 since 2026-12-12) | `.github/workflows/ci.yml`, `rust-toolchain.toml` |
 
 Tests: 164 test functions, most of them property tests at 128 to 256 cases (core 101, render contract 26, evidence 35, cli 2), including the four CLAUDE.md requires: exact sample-to-control mapping, block-size invariance, chunked equals monolithic, seed-tree independence. The render suite was mutation-checked against seven deliberate bugs; each was caught, and a 5,000-case soak passes. Two independent reviews followed the build, one of the evidence crate and one of the merged core and render code; their findings are fixed (a layered hit's seed depended on its sibling's timing, newer document versions were not refused, MIDI bindings were not validated, duplicate JSON keys collapsed silently, and smaller items), each recorded in DECISIONS.md. CI is green on macOS and Windows.
 
@@ -74,6 +74,21 @@ The founder's verdict on round 1: none hit the mark; crushed best tonally; all l
 | plugins | 18.6 | 57 | 9 | 40 | 0.89 | 0.61 |
 | glitch | 20.3 | 52 | 8 | 21 | 0.92 | 0.41 |
 
+## Round 3: six ideas (2026-12-12)
+
+The founder's verdict on round 2: half usable, half "a bit thin, a bit trite", and the set too similar; they liked the direction and asked for left field. The round-2 page had never worked (a stray comment stopped its script; fixed, and page writers now syntax-check). `research/week0/diversity.py` measured the sameness: round 2's palettes differed in timbre but shared one pattern, groove and bass, so their motion was nearly identical. Round 3 gives each palette its own sound world and its own relationship to the performance, written by Sonnet designers and reviewed twice (first pass and a second pass after Claude read the spectrograms: chaos had settled into steady tones, prepared had a drone, pulsar's kick was a half-second siren, and every roll 2 was a near copy of roll 1). Listening page: `research/out/week0/01-261109_1228-r3/index.html`. Measured, not heard:
+
+| idea | what it is | roll 1 | roll 2 | punch dB (1 / 2) | below 100 Hz % | 100 Hz-1 kHz % |
+|---|---|---|---|---|---|---|
+| prepared | piano strings with bolts, rubber and coins, struck by the mouth hits | as played | half-time | 17.6 / 15.6 | 14 / 20 | 44 / 39 |
+| chirp | dispersion: clicks smeared into sweeps, spring-tuned snares | as played, chirp ratchets | five-beat chirp train across the bar | 12.0 / 13.8 | 13 / 9 | 69 / 53 |
+| formula | bytebeat clocked so the counter's bits fall on 16ths | as played, masks plus polymetric ghosts | double-time, coarser bits | 12.3 / 14.0 | 19 / 26 | 52 / 55 |
+| chaos | feedback networks kicked by each hit, never settling | half-time | as played | 13.2 / 13.1 | 9 / 9 | 47 / 66 |
+| breath | the take's breath and room noise as a chord-tuned bed the groove carves | as played | double-time | 10.6 / 12.4 | 27 / 25 | 46 / 35 |
+| pulsar | pulse trains whose rate sweeps from roll into pitch | as played, rolls into notes | double-time | 10.1 / 10.3 | 21 / 11 | 34 / 35 |
+
+Against round 2 on the same scale: mean pairwise distance 2.57 against 0.86, closest pair 0.42 against 0.12; every round-3 render's nearest neighbour is its own sibling roll, except formula 1, whose nearest is round-1 crushed. Rolls are now siblings (0.42 to 1.34 apart, against 0.12 to 0.26 before). Motion moved least (median 0.96 against 0.89): every idea still keeps the founder's groove underneath. Six samples, one per idea, chosen to keep the closest pair as far apart as possible (0.82): prepared 1, chirp 2, formula 1, chaos 2, breath 1, pulsar 1. Known: chaos 1 keeps a faint steady line near 800 Hz in its kicks; reroll variants that the page does not show (pulsar's and chirp's half-time) measured weak; retimed rolls' velocity and on-grid numbers are scored against the performed hit times, so they understate.
+
 ## Assumptions
 
 Every assumption is a dated entry in `docs/DECISIONS.md`. The ones most worth a look:
@@ -86,7 +101,7 @@ Every assumption is a dated entry in `docs/DECISIONS.md`. The ones most worth a 
 
 Reordered on 2026-11-10 after the re-evaluation (`docs/research/09-re-evaluation.md`). Sound first; `core` is frozen until something uses it.
 
-1. **The founder listens to round 2** (the loop page above) and gives a verdict per render. Round 1 is done: nothing hit the mark, crushed was best tonally, rhythm and musicality were missing. This is the Week 0 check from MASTER-PLAN §5, with Claude's sounds in place of the founder's synths. If nothing excites, the plan says stop; whatever does excite seeds the next round and, later, the Rust voices.
+1. **The founder listens to round 3** (the page above; round 2's page works now too) and marks each render. Rounds 1 and 2 are done: round 1 lacked musicality and rhythm (crushed best tonally); round 2 was half usable, half thin or trite, and too alike. Whatever excites seeds the next round and, later, the Rust voices; round 3's sibling rolls are also the first test of what a reroll should do.
 2. **Fix the gain-dependent onset detector** (recall falls from 0.93 to 0.42 when the audio is 20 dB quieter) and add one primitive to evidence: level above the take's own noise floor. Tests that vary gain and that start in room tone. The floor also fixes the fan tone called voiced and the false onsets in quiet stretches.
 3. **Iterate the sketch by ear:** a texture voice for breath and noise (the noise passage is material, not error), continuous mapping in place of hard roles, more of the mouth as exciter. Compare Plaits blind against purpose-built voices before depending on it.
 4. **Port what wins to Rust** behind the render contract, with a thin lens and `cli render`. Let that slice reshape `HitEvent` and the sliders; add the session glue (mix, play, stems per role) then. The drums crate grows out of this, not ahead of it.

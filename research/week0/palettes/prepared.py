@@ -25,6 +25,12 @@ rubber is pulled out of the kick and the dampers lift (longer rings, louder
 halo), and every bass note gets an answer two octaves up on soft felted
 strings, three sixteenths late.
 
+The halo breathes: in bars 1-4 it is short and quiet and each voice ducks it with its own envelope; it opens in bars 5-8.
+
+Rerolls: roll 1 is the performance as played. A later roll is one of two other readings, each with its own preparation
+set, chord voicing and string tuning: half-time (backbeat on beat 3, thinned hats, kicks on the bar line, looser heavier
+strings), or the hats on a dotted-eighth grid across the backbeat (tighter, drier, more inharmonic strings).
+
 Intended aliasing: the contact nonlinearity is not band-limited; it is the
 buzz. Dropped modes above 0.46 fs keep the rest clean.
 """
@@ -43,12 +49,12 @@ from sketch import filt, pad_to  # noqa: E402
 
 TAU = 2 * np.pi
 A_MINOR = (9, 11, 0, 2, 4, 5, 7)
-LEVEL = {"kick": 1.8, "snare": 1.5, "hat": 2.6, "bass": 0.17}
+LEVEL = {"kick": 1.45, "snare": 1.8, "hat": 3.2, "bass": 0.17}
 ROLE_IDX = {"kick": 0, "snare": 1, "hat": 2, "bass": 3, "echo": 4}
 
 
 @njit
-def _run(exc, n_main, n_total, w0, r, inp, glide, gtau, gp, gn, kc, cd, hw, hr, hg, nt):
+def _run(exc, n_main, n_total, w0, r, inp, glide, gtau, gp, gn, kc, cd, hw, hr, hg, nt, duck, dref):
     K = len(w0)
     H = len(hw)
     y1 = np.zeros(K)
@@ -68,6 +74,8 @@ def _run(exc, n_main, n_total, w0, r, inp, glide, gtau, gp, gn, kc, cd, hw, hr, 
     xprev = 0.0
     gl = glide
     dec = np.exp(-1.0 / gtau)
+    env = 0.0
+    edec = np.exp(-1.0 / 2400.0)  # the follower lets go over about 50 ms
     for i in range(n_total):
         x = 0.0
         if i < n_main:
@@ -94,13 +102,16 @@ def _run(exc, n_main, n_total, w0, r, inp, glide, gtau, gp, gn, kc, cd, hw, hr, 
             xprev = x
         if nt > 0 and i < n_main and i >= n_main - nt:  # the damper comes down over a few ms, not as a step
             x *= 0.5 * (1.0 + np.cos(np.pi * (i - (n_main - nt)) / nt))
-        s = x
+        ax = abs(x)
+        env = ax if ax > env else env * edec
+        hs = 0.0
         for j in range(H):
             yn = hc[j] * h1[j] - hr2[j] * h2[j] + hg[j] * x
             h2[j] = h1[j]
             h1[j] = yn
-            s += yn
-        out[i] = s
+            hs += yn
+        # the halo is ducked by the hit's own envelope: shut while the string speaks, opening as it dies away
+        out[i] = x + hs * (1.0 - duck * min(1.0, env / dref))
     return out
 
 
@@ -145,13 +156,13 @@ def hammer(n: int, sr: int, hard: float, mouth: np.ndarray, mix: float) -> np.nd
     return exc
 
 
-def halo_bank(bass_midi: int, sr: int, gain: float, t60: float):
+def halo_bank(bass_midi: int, sr: int, gain: float, t60: float, deg=(0, 2, 4), octs=((72, 1.0), (84, 0.5))):
     pc = bass_midi % 12
     i = A_MINOR.index(pc) if pc in A_MINOR else 0
-    tones = [A_MINOR[(i + d) % 7] for d in (0, 2, 4)]
+    tones = [A_MINOR[(i + d) % 7] for d in deg]
     ws, rs, gs = [], [], []
     for k, t in enumerate(tones):
-        for oc, gg in ((60, 1.0), (72, 0.7)):
+        for oc, gg in octs:
             m = oc + ((t - oc) % 12)
             ws.append(TAU * midi_hz(m) / sr)
             rs.append(r_of(t60 * (1 - 0.15 * k), sr))
@@ -159,12 +170,12 @@ def halo_bank(bass_midi: int, sr: int, gain: float, t60: float):
     return np.array(ws), np.array(rs), np.array(gs)
 
 
-def string_voice(spec: dict, mouth, vel, bright, bass_midi, rng, sr, halo_gain, halo_t60, n_cap):
+def string_voice(spec: dict, mouth, vel, bright, bass_midi, rng, sr, halo_gain, halo_t60, n_cap, duck=0.0, deg=(0, 2, 4), octs=((72, 1.0), (84, 0.5))):
     W, T, G = build_modes(spec["f0s"], spec["cents"], spec["weights"], spec["nmax"], spec["B"], spec["pos"], spec["t60"],
                           spec["tilt"], spec.get("bend", 0.0), spec.get("nbend", 0), spec.get("mass", 0.0),
                           spec.get("xb", 0.3), spec.get("alpha", 0.6), rng, sr, spec.get("btilt", 0.0) * (bright - 0.45))
     n_main = int(min(n_cap, 0.9 * T.max()) * sr)
-    hz_, hr_, hg_ = halo_bank(bass_midi, sr, halo_gain, halo_t60)
+    hz_, hr_, hg_ = halo_bank(bass_midi, sr, halo_gain, halo_t60, deg, octs)
     n_total = n_main + (int(0.8 * halo_t60 * sr) if halo_gain > 0 else 0)
     hard = float(np.clip(spec["hard0"] + 0.15 * vel + 0.8 * (bright - 0.3), 0, 1))
     exc = pad_to(hammer(n_main, sr, hard, mouth, spec["mouth"] * (0.4 + 0.6 * bright)), n_main)
@@ -175,15 +186,15 @@ def string_voice(spec: dict, mouth, vel, bright, bass_midi, rng, sr, halo_gain, 
     amp = 0.35 + 0.65 * vel
     st = spec["stiff"]
     # reference pass without contact: sets the scale the obstacle's gap is measured against
-    ref = _run(exc, n_main, n_main, W, r, sc, spec["glide"] * amp, spec["gtau"] * sr, 9.0, 9.0, 0.0, 0.0, hz_[:0], hr_[:0], hg_[:0], 0)
+    ref = _run(exc, n_main, n_main, W, r, sc, spec["glide"] * amp, spec["gtau"] * sr, 9.0, 9.0, 0.0, 0.0, hz_[:0], hr_[:0], hg_[:0], 0, 0.0, 1.0)
     peak = np.abs(ref).max() + 1e-9
     if st > 0:
         Lc = float(np.sum(G * G * np.sin(W)))
         kc = st / Lc
         y = _run(exc * amp, n_main, n_total, W, r, sc, spec["glide"] * amp, spec["gtau"] * sr, spec["gp"] * peak * amp,
-                 spec["gn"] * peak * amp, kc, 0.3 * kc, hz_, hr_, hg_, nt)
+                 spec["gn"] * peak * amp, kc, 0.3 * kc, hz_, hr_, hg_, nt, duck, peak * amp * 0.5)
     else:
-        y = _run(exc * amp, n_main, n_total, W, r, sc, spec["glide"] * amp, spec["gtau"] * sr, 9.0, 9.0, 0.0, 0.0, hz_, hr_, hg_, nt)
+        y = _run(exc * amp, n_main, n_total, W, r, sc, spec["glide"] * amp, spec["gtau"] * sr, 9.0, 9.0, 0.0, 0.0, hz_, hr_, hg_, nt, duck, peak * amp * 0.5)
     y = y / (peak * amp) * amp
     y = filt(y, "hp", spec.get("hp", 28.0), 0.7, sr)
     d = spec["drive"] * (0.7 + 0.6 * vel)
@@ -221,8 +232,8 @@ def kick_spec(bm: int, vel, bright, p, opened):
     f0 = midi_hz(m)
     c = p["kick_cents"]
     return dict(f0s=[f0, f0, f0], cents=[-c, 0.0, c * 1.3], weights=[1.0, 0.9, 0.8], nmax=28, B=p["kick_B"], pos=p["kick_pos"],
-                t60=(0.40 if opened else 0.26) * p["kick_len"], tilt=(0.5 if opened else 1.6), bend=0.0 if opened else p["kick_bend"],
-                nbend=5, alpha=1.35, glide=(0.04 if opened else 0.10) * p["kick_glide"], gtau=0.030, gp=0.55, gn=0.9, stiff=0.35,
+                t60=(0.40 if opened else 0.26) * p["kick_len"], tilt=(1.0 if opened else 1.6), bend=0.0 if opened else p["kick_bend"],
+                nbend=5, alpha=1.6, glide=(0.04 if opened else 0.10) * p["kick_glide"], gtau=0.030, gp=0.55, gn=0.9, stiff=0.35,
                 hard0=0.3, btilt=1.5, mouth=0.5, drive=p["kick_drive"], hp=30.0), 0.6
 
 
@@ -256,29 +267,99 @@ def bass_spec(midi: int, vel, brt, p, opened, dur):
                 gn=0.8, stiff=0.3, hard0=0.1, mouth=0.15, drive=p["bass_drive"], hp=40.0), dur
 
 
+BASE = dict(variant="as performed", time="as", deg=(0, 2, 4), octs=((60, 0.5), (72, 1.0), (84, 0.6)),
+            kick_cents=3.0, kick_B=0.0012, kick_pos=0.13, kick_len=1.0, kick_bend=0.03, kick_glide=1.0, kick_drive=1.6,
+            snare_int=7, snare_cents=9.0, snare_B=0.004, snare_len=1.0, snare_mass=0.07, screw_gap=0.10, snare_drive=2.0,
+            hat_span=0.9, hat_B=0.02, hat_len=1.0, coin_at=0.5, hat_drive=1.4,
+            bass_cents=2.2, bass_B=0.0006, bass_len=1.0, bass_drive=1.5,
+            halo=0.08, halo_shut=0.45, halo_t60_shut=0.20, halo_t60=1.8, duck_shut=0.75, duck_open=0.35, open_halo=1.3,
+            echo_semi=24, echo_at=3.0, echo_gain=0.25, ghost_at=1.5, ghost_gain=0.5, bass_up=0)
+
+# Three designed variants. A is the performance as played. B plays it in half-time (backbeat on beat 3, hats thinned,
+# kicks only on the bar line) on looser, heavier, longer-ringing preparations. C leaves the backbeat alone and sets
+# the hats on a dotted-eighth grid across it, on tighter, drier, more inharmonic strings.
+VARIANT_B = dict(variant="half-time", time="half", deg=(0, 4, 6), kick_cents=6.0, kick_B=0.003, kick_pos=0.16, kick_len=0.9,
+                 kick_bend=0.02, kick_glide=1.0, kick_drive=1.8, lv_kick=0.85, lv_snare=0.8, lv_hat=1.0, snare_int=3, snare_cents=13.0, snare_B=0.009, snare_len=1.35,
+                 snare_mass=0.13, screw_gap=0.20, snare_drive=2.4, hat_span=1.15, hat_B=0.045, hat_len=1.4, coin_at=0.25,
+                 hat_drive=1.8, bass_cents=3.5, bass_B=0.0015, bass_len=1.3, bass_drive=1.2, halo=0.07, halo_t60_shut=0.30,
+                 echo_semi=19, echo_at=4.0, echo_gain=0.4, ghost_at=2.5, ghost_gain=0.6, bass_up=0)
+VARIANT_C = dict(variant="hats across the beat", time="poly", deg=(0, 3, 4), kick_cents=2.0, kick_B=0.0007, kick_pos=0.11,
+                 kick_len=0.75, kick_bend=0.07, kick_glide=0.7, kick_drive=2.6, lv_snare=1.25, lv_hat=1.2, snare_int=10, snare_cents=6.0, snare_B=0.0025,
+                 snare_len=0.8, snare_mass=0.04, screw_gap=0.05, snare_drive=1.6, hat_span=0.6, hat_B=0.05, hat_len=0.9,
+                 coin_at=0.75, hat_drive=1.1, bass_cents=1.2, bass_B=0.0004, bass_len=0.85, bass_drive=2.2, halo=0.06,
+                 halo_t60_shut=0.14, echo_semi=31, echo_at=1.5, echo_gain=0.3, ghost_at=0.5, ghost_gain=0.4, bass_up=12)
+
+
 def params(rng) -> dict:
-    d = dict(kick_cents=3.0, kick_B=0.0012, kick_pos=0.13, kick_len=1.0, kick_bend=0.03, kick_glide=1.0, kick_drive=1.6,
-             snare_int=7, snare_cents=9.0, snare_B=0.004, snare_len=1.0, snare_mass=0.07, screw_gap=0.10, snare_drive=2.0,
-             hat_span=0.9, hat_B=0.02, hat_len=1.0, coin_at=0.5, hat_drive=1.4,
-             bass_cents=2.2, bass_B=0.0006, bass_len=1.0, bass_drive=1.5,
-             halo=0.08, halo_t60=1.3, echo_semi=24, echo_at=3.0, echo_gain=0.25, open_halo=1.3, ghost_at=1.5, ghost_gain=0.5, bass_up=0)
+    d = dict(BASE)
     if rng is None:
         return d
-    d.update(kick_cents=rng.uniform(2, 8), kick_B=rng.uniform(0.0006, 0.004), kick_pos=rng.uniform(0.1, 0.18), kick_len=rng.uniform(0.8, 1.3),
-             kick_bend=rng.uniform(0.0, 0.07), kick_glide=rng.uniform(0.6, 1.8), kick_drive=rng.uniform(1.2, 2.6),
-             snare_int=int(rng.choice([7, 3, 10])), snare_cents=rng.uniform(5, 16), snare_B=rng.uniform(0.002, 0.012),
-             snare_len=rng.uniform(0.8, 1.3), snare_mass=rng.uniform(0.03, 0.14), screw_gap=rng.uniform(0.04, 0.22),
-             snare_drive=rng.uniform(1.5, 3.0), hat_span=rng.uniform(0.5, 1.2), hat_B=rng.uniform(0.008, 0.05),
-             hat_len=rng.uniform(0.8, 1.4), coin_at=rng.uniform(0.2, 0.8), hat_drive=rng.uniform(1.0, 2.2),
-             bass_cents=rng.uniform(1.0, 4.5), bass_B=rng.uniform(0.0003, 0.002), bass_len=rng.uniform(0.8, 1.4),
-             bass_drive=rng.uniform(1.0, 2.4), halo=rng.uniform(0.05, 0.14), halo_t60=rng.uniform(1.0, 2.0),
-             echo_semi=int(rng.choice([24, 19, 31])), echo_at=float(rng.choice([2.0, 3.0, 3.0, 1.5])), echo_gain=rng.uniform(0.25, 0.5),
-             ghost_at=float(rng.choice([0.5, 1.5, 2.5, 1.0])), ghost_gain=rng.uniform(0.35, 0.7), bass_up=int(rng.choice([0, 0, 12])))
+    k = int(rng.integers(0, 2))  # roll 1 is always A, so a reroll is one of the two other readings
+    v = (VARIANT_B, VARIANT_C)[k]
+    d.update(v)
+    j = lambda k, lo, hi: d.__setitem__(k, d[k] * rng.uniform(lo, hi))  # noqa: E731
+    for k in ("kick_len", "snare_len", "hat_len", "bass_len", "kick_drive", "snare_drive", "hat_drive", "bass_drive", "halo"):
+        j(k, 0.85, 1.18)
+    for k in ("kick_B", "snare_B", "hat_B", "bass_B"):
+        j(k, 0.6, 1.6)
+    for k in ("kick_glide", "kick_cents", "snare_cents", "screw_gap", "snare_mass"):
+        j(k, 0.75, 1.3)
+    d["coin_at"] = float(np.clip(d["coin_at"] + rng.uniform(-0.12, 0.12), 0.1, 0.9))
+    d["echo_gain"] *= rng.uniform(0.8, 1.25)
+    if d["time"] == "half":
+        d["snare_int"] = int(rng.choice([3, 10, 7]))
     return d
 
 
 def vel_gain(v: float) -> float:
     return 10 ** ((v - 1) * 24 / 20)
+
+
+def plan_hits(loop, p: dict, six: float, swung):
+    """Where each hit plays: (hit, sample, slot). A as performed; B in half-time; C with the hats on a 3-sixteenth grid."""
+    n = loop.n
+    out = {"kick": [], "snare": [], "hat": []}
+    by = {r: sorted((h for h in loop.hits if h.role == r), key=lambda h: h.sample) for r in out}
+    mode = p["time"]
+    if mode == "as":
+        for r in out:
+            out[r] = [(h, h.sample, h.slot) for h in by[r]]
+        return out
+
+    def move(h, new_slot):  # keeps the hit's own micro-timing against the (swung) grid
+        off = h.sample - swung(float(h.slot))
+        return (h, int(round(swung(float(new_slot)) + off)) % n, new_slot % 128)
+
+    if mode == "half":
+        for h in by["kick"]:
+            if h.slot % 16 in (7, 8, 9):
+                continue
+            out["kick"].append(move(h, h.slot))
+        stay = {h.slot for h in by["snare"] if not (h.slot % 4 == 0 and h.slot % 16 in (4, 12))}
+        for h in by["snare"]:
+            b = h.slot % 16
+            if h.slot % 4 == 0 and b == 4:
+                continue
+            if h.slot % 4 == 0 and b == 12:
+                if h.slot - 4 in stay:  # a snare already sits on beat 3: no doubled hit
+                    continue
+                out["snare"].append(move(h, h.slot - 4))
+            else:
+                out["snare"].append(move(h, h.slot))
+        for h in by["hat"]:
+            if h.slot % 8 == 6:
+                continue
+            out["hat"].append(move(h, h.slot))
+    else:
+        out["kick"] = [move(h, h.slot) for h in by["kick"]]
+        out["snare"] = [move(h, h.slot) for h in by["snare"]]
+        hats = by["hat"]
+        for k in range(43):
+            h = hats[(k * 7) % len(hats)]  # a walk through the performed hats, not the same ones in order
+            out["hat"].append(move(h, 3 * k + 1))
+    for r in out:
+        out[r].sort(key=lambda t: t[1])
+    return out
 
 
 def render_loop(loop, p: dict, roll: int) -> np.ndarray:
@@ -288,6 +369,8 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     six = loop.sixteenth * sr
     half = 64  # slot where bar 5 starts
     fade = int(0.004 * sr)
+    deg = tuple(p["deg"])
+    octs = tuple(p["octs"])
 
     def swung(pos: float) -> int:
         i = int(np.floor(pos + 1e-9))
@@ -300,12 +383,19 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         y = y[: len(out) - n0]
         out[n0 : n0 + len(y)] += y * level
 
+    def halo_of(opened, role_scale):
+        # shut (bars 1-4): short, quiet and ducked hard by the voice's own envelope; open (bars 5-8): long, louder, ducked lightly
+        if opened:
+            return p["halo"] * p["open_halo"] * role_scale, p["halo_t60"], p["duck_open"]
+        return p["halo"] * p["halo_shut"] * role_scale, p["halo_t60_shut"], p["duck_shut"]
+
+    plan = plan_hits(loop, p, six, swung)
     for role in ("kick", "snare", "hat"):
-        group = sorted((h for h in loop.hits if h.role == role), key=lambda h: h.sample)
-        for i, h in enumerate(group):
+        group = plan[role]
+        for i, (h, sample, slot) in enumerate(group):
             rng = np.random.default_rng([roll, ROLE_IDX[role], h.src & 0xFFFFFF])
-            bm = bass_at(loop, h.sample)
-            opened = h.slot >= half
+            bm = bass_at(loop, sample)
+            opened = slot >= half
             mouth = np.asarray(h.mouth, float)
             if role == "kick":
                 spec, cap = kick_spec(bm, h.vel, h.bright, p, opened)
@@ -313,20 +403,19 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
                 spec, cap = snare_spec(bm, h.vel, h.bright, p, opened)
             else:
                 spec, cap = hat_spec(bm, h.vel, h.bright, h.dur, p, opened)
-            hg = p["halo"] * (p["open_halo"] if opened else 1.0) * (0.3 if role == "hat" else 1.0)
-            y = string_voice(spec, mouth, h.vel, h.bright, bm, rng, sr, hg, p["halo_t60"] * (1.4 if opened else 1.0), cap)
-            if role == "hat":  # a hat chokes the previous hat; the others ring
-                pass
-            if i + 1 < len(group) and role in ("kick", "hat"):
-                room = group[i + 1].sample - h.sample + fade
+            hg, ht, hd = halo_of(opened, 0.3 if role == "hat" else 1.0)
+            y = string_voice(spec, mouth, h.vel, h.bright, bm, rng, sr, hg, ht, cap, hd, deg, octs)
+            if i + 1 < len(group) and role in ("kick", "hat"):  # a hit chokes the previous one of its kind; snares ring
+                room = group[i + 1][1] - sample + fade
                 if room < len(y):
                     y = fade_out(y[:room].copy(), fade)
-            place(fade_out(y, fade), h.sample, LEVEL[role] * vel_gain(h.vel))
+            place(fade_out(y, fade), sample, LEVEL[role] * vel_gain(h.vel) * p.get("lv_" + role, 1.0))
             if role == "snare" and opened:  # bars 5-8: the screw keeps rattling after the stroke, a soft ghost between the hits
                 spec, cap = snare_spec(bm + 12, h.vel, h.bright, p, True)
                 spec.update(t60=0.12, mouth=0.0, hard0=0.5)
                 g = string_voice(spec, np.zeros(0), 0.35 * h.vel + 0.15, 0.4, bm, np.random.default_rng([roll, 7, h.src & 0xFFFFFF]), sr, 0.0, 1.0, 0.2)
-                place(fade_out(g, fade), swung(h.slot + p["ghost_at"]), LEVEL[role] * p["ghost_gain"] * vel_gain(h.vel))
+                place(fade_out(g, fade), swung(slot + p["ghost_at"]) + (0 if p["time"] == "as" else sample - swung(float(slot))),
+                      LEVEL[role] * p["ghost_gain"] * vel_gain(h.vel))
 
     notes = sorted(loop.bass, key=lambda b: b.start)
     for i, b in enumerate(notes):
@@ -336,11 +425,10 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         opened = slot >= half
         rng = np.random.default_rng([roll, ROLE_IDX["bass"], b.start & 0xFFFFFF])
         spec, cap = bass_spec(b.midi + p["bass_up"], b.vel, b.brt, p, opened, dur)
-        y = string_voice(spec, np.zeros(0), b.vel, b.brt, b.midi, rng, sr, p["halo"] * (p["open_halo"] if opened else 1.0),
-                         p["halo_t60"] * (1.4 if opened else 1.0), cap)
+        hg, ht, hd = halo_of(opened, 1.0)
+        y = string_voice(spec, np.zeros(0), b.vel, b.brt, b.midi, rng, sr, hg, ht, cap, hd, deg, octs)
         hold_n = int(dur * sr)
         if hold_n < len(y):  # the damper comes down at the next note; the halo keeps ringing
-            y[:hold_n] = y[:hold_n]
             y[hold_n : hold_n + int(0.02 * sr)] *= np.linspace(1, 0.35, min(len(y) - hold_n, int(0.02 * sr)))
             y[hold_n + int(0.02 * sr) :] *= 0.35
         place(fade_out(y, fade), b.start, LEVEL["bass"] * vel_gain(b.vel))
@@ -364,7 +452,7 @@ def _fallback(*a, **k):
 
 PALETTE = sketch.Palette(
     "prepared",
-    "Every drum is a piano string with a bolt, rubber, paper or coin wedged in it, struck by your own mouth hits.",
+    "Piano strings with bolts, rubber and coins wedged in, struck by your mouth hits. Roll 2 plays it in half-time.",
     {"kick": _fallback, "snare": _fallback, "hat": _fallback}, _fallback, params,
     {"kick": 1.0, "snare": 0.8, "hat": 0.5, "phrase": 0.5})
 PALETTE.render_loop = render_loop

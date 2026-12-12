@@ -8,16 +8,17 @@ diatonic chord (the noise sings A-minor chords and glides when the hum moves). T
 is the bed's own envelope: it ducks hard on every heavy kick (starting a hair early, so
 the hit lands in a hole), swells back, pulses on every 16th with accents taken from the
 founder's pattern, and opens its brightness and bandwidth on snares. Hits are carved out
-of it: the kick is the bed's own bottom resonator collapsing in pitch, the snare is the
+of it: the kick is the bed's own bottom band read back at a collapsing rate, folded and octave-divided into a thump, the snare is the
 bed's mids bursting plus the chord's upper partials pinged, the hat is a short slice of
 the take's hiss run through a comb tuned to the chord (and sample-and-held, on purpose
-aliased). Light kicks and snares are quiet ghosts that mostly just pull and open the bed. Bars 5-8: the chord grows
+aliased). Light kicks and snares are quiet ghosts that mostly just pull and open the bed. Roll 1 plays the performance as it was; later rolls play it in half-time or double-time with a different chord shape, colour path, pump and kick. Bars 5-8: the chord grows
 (sevenths, ninths, detuned doubles, higher octaves) and the end of the loop breaks into
 granular stutters of the bed.
 """
 
 from __future__ import annotations
 
+import copy
 import sys
 import zlib
 from pathlib import Path
@@ -263,24 +264,124 @@ VOICING = [
 ]
 
 
+# Variant B's bank is hollow and open: fifths, octaves and a ninth, no thirds until the chord grows.
+VOICING_B = [
+    ("sub", 0, None, 0.85, 36.0, 0.0, False),
+    ("f0", 0, "f", 0.55, 36.0, 0.0, False),
+    ("r1", 12, None, 1.0, 44.0, 0.0, False),
+    ("f1", 12, "f", 0.9, 44.0, 0.0, False),
+    ("r2", 24, None, 0.9, 52.0, 0.0, False),
+    ("f2", 24, "f", 0.85, 52.0, 0.0, False),
+    ("n2", 12, "n", 0.55, 48.0, 0.0, False),
+    ("r3", 36, None, 0.5, 46.0, 0.0, False),
+    ("t2", 24, "t", 0.65, 52.0, 0.0, True),
+    ("s2", 24, "s", 0.7, 52.0, 0.0, True),
+    ("f3", 36, "f", 0.5, 46.0, 0.0, True),
+    ("d1", 12, None, 0.8, 60.0, 23.0, True),
+    ("d2", 24, None, 0.8, 66.0, -19.0, True),
+    ("d3", 24, "f", 0.6, 66.0, 15.0, True),
+]
+# Variant C's bank is dense and airy: thirds everywhere, detuned doubles from the start, low Q so it hisses.
+VOICING_C = [
+    ("sub", 0, None, 0.7, 20.0, 0.0, False),
+    ("r1", 12, None, 0.95, 22.0, 0.0, False),
+    ("t1", 12, "t", 0.85, 22.0, 0.0, False),
+    ("f1", 12, "f", 0.7, 22.0, 0.0, False),
+    ("r2", 24, None, 0.9, 26.0, 0.0, False),
+    ("t2", 24, "t", 0.85, 26.0, 0.0, False),
+    ("s2", 24, "s", 0.7, 26.0, 0.0, False),
+    ("d1", 12, None, 0.8, 30.0, 21.0, False),
+    ("d2", 24, None, 0.75, 32.0, -18.0, False),
+    ("r3", 36, None, 0.6, 28.0, 0.0, False),
+    ("t3", 36, "t", 0.6, 28.0, 0.0, False),
+    ("n3", 36, "n", 0.5, 30.0, 0.0, True),
+    ("f3", 36, "f", 0.55, 30.0, 0.0, True),
+    ("r4", 48, None, 0.4, 28.0, 0.0, True),
+    ("d3", 36, None, 0.5, 34.0, 14.0, True),
+]
+
+
 # ------------------------------------------------------------------ params
 
 
+VARIANTS = ("asperformed", "halftime", "doubletime")
+
+
 def params(rng) -> dict:
-    d = dict(color_phase=0.0, color_span=1.0, q_mul=1.0, res_mix=1.0, dry_mix=0.30, duck=0.94, duck_tau=0.10,
-             pre=0.018, ripple=0.55, dive=1.2, dive_tau=0.035, kick_q=12.0, kick_drive=2.2, kick_fifth=0.45,
+    """Roll 1 is the bed playing the performance as it was. Any other roll picks one of two designed
+    readings of the same idea (the performance in half-time or in double-time), each with its own
+    bank topology, colour path, pump and kick settings, then jitters within it."""
+    d = dict(variant="asperformed", voicing=VOICING, color_phase=0.0, color_span=1.0, color_base=1.2, color_period=4.0,
+             q_mul=1.0, res_mix=1.0, dry_mix=0.30, duck=0.94, duck_tau=0.10, pre=0.018, ripple=0.55, pump_tau=0.075,
+             pump_div=1, dive=1.2, dive_tau=0.035, kick_q=12.0, kick_drive=2.2, kick_fold=1.0, kick_lp=150.0,
              snare_ring=0.9, snare_noise=1.0, hat_comb_oct=0.0, hat_hold=3, hat_len=1.0, sus=False, thick_bar=4.0,
-             stutter=0, bed_level=1.0, glide=0.035, jitter=0.3)
+             stutter=0, bed_level=1.0, glide=0.035, jitter=0.3, late_gain=0.0, late_ramp=0.15, late_drums=0.8,
+             hat_tilt=1.0, snare_shift=0, kick_tail=0.07, snare_len=1.0, snare_open=1.0, dry_open=1.0, top_drop=0)
     if rng is None:
         return d
-    d.update(color_phase=rng.uniform(0, 2 * np.pi), color_span=rng.uniform(0.8, 1.5), q_mul=rng.uniform(0.7, 1.5),
-             dry_mix=rng.uniform(0.15, 0.5), duck=rng.uniform(0.8, 0.95), duck_tau=rng.uniform(0.07, 0.15),
-             ripple=rng.uniform(0.35, 0.8), dive=rng.uniform(0.8, 1.8), dive_tau=rng.uniform(0.025, 0.05),
-             kick_q=rng.uniform(9, 16), kick_fifth=rng.uniform(0.2, 0.7), snare_ring=rng.uniform(0.6, 1.2),
-             hat_comb_oct=float(rng.choice([-1.0, 0.0, 0.0, 1.0])), hat_hold=int(rng.integers(2, 6)),
-             hat_len=rng.uniform(0.8, 1.4), sus=bool(rng.random() < 0.6), thick_bar=float(rng.choice([4.0, 4.5])),
-             stutter=int(rng.integers(1, 3)), glide=rng.uniform(0.02, 0.08), jitter=rng.uniform(0.2, 0.5))
+    u = rng.random()
+    v = VARIANTS[1] if u < 0.5 else VARIANTS[2]
+    d["variant"] = v
+    common = dict(color_phase=rng.uniform(0, 2 * np.pi), stutter=int(rng.integers(1, 3)), jitter=rng.uniform(0.2, 0.5),
+                  hat_hold=int(rng.integers(2, 6)), thick_bar=float(rng.choice([4.0, 4.5])))
+    d.update(common)
+    if v == "halftime":  # hollow open fifths that sing, a slow wide pump, a long collapsing kick
+        d.update(voicing=VOICING_B, color_base=0.7, color_period=2.0, color_span=rng.uniform(0.9, 1.4),
+                 q_mul=rng.uniform(1.2, 1.8), res_mix=1.0, dry_mix=rng.uniform(0.08, 0.2), duck=rng.uniform(0.9, 0.97),
+                 duck_tau=rng.uniform(0.17, 0.26), pre=0.03, ripple=rng.uniform(0.6, 0.95), pump_tau=0.14, pump_div=2,
+                 dive=rng.uniform(1.6, 2.4), dive_tau=rng.uniform(0.05, 0.08), kick_fold=rng.uniform(1.3, 1.9),
+                 kick_lp=130.0, snare_ring=rng.uniform(1.1, 1.6), snare_noise=0.8, hat_comb_oct=1.0, hat_len=rng.uniform(1.4, 1.8), hat_hold=int(rng.integers(5, 7)),
+                 sus=True, glide=rng.uniform(0.07, 0.14), jitter=0.2, late_gain=0.0, late_ramp=0.15, late_drums=0.8,
+                 bed_level=rng.uniform(0.95, 1.25), hat_tilt=0.8, snare_shift=-12, snare_open=0.7, dry_open=0.8, top_drop=12, kick_tail=rng.uniform(0.08, 0.11), snare_len=1.6)
+    else:  # dense airy thirds, a tight fast pump, a short hard kick
+        d.update(voicing=VOICING_C, color_base=1.6, color_period=1.0, color_span=rng.uniform(1.1, 1.8),
+                 q_mul=rng.uniform(0.5, 0.8), res_mix=1.0, dry_mix=rng.uniform(0.2, 0.3), duck=rng.uniform(0.92, 0.97),
+                 duck_tau=rng.uniform(0.045, 0.07), pre=0.014, ripple=rng.uniform(1.0, 1.3), pump_tau=0.03,
+                 dive=rng.uniform(0.6, 1.0), dive_tau=rng.uniform(0.015, 0.025), kick_fold=rng.uniform(2.0, 2.8),
+                 kick_lp=200.0, snare_ring=rng.uniform(0.4, 0.7), snare_noise=1.2, hat_comb_oct=-1.0, hat_hold=2,
+                 hat_len=rng.uniform(0.35, 0.5), sus=False, glide=rng.uniform(0.015, 0.03), jitter=0.45, late_gain=0.0, late_ramp=0.15, late_drums=0.8,
+                 bed_level=rng.uniform(1.1, 1.3), hat_tilt=1.15, snare_shift=5, snare_open=1.3, dry_open=1.3, top_drop=0, kick_tail=rng.uniform(0.035, 0.05), snare_len=0.4)
     return d
+
+
+def retime(hits, variant: str, loop):
+    """The performance as the variant reads it. Half-time stretches bars 1-3.5 over the loop and keeps the
+    performed last bar as the break; double-time squeezes the whole performance into the first half and
+    plays it again, thinned, in the second. Each hit lands on the swung grid slot its new position names
+    (plus its own micro-timing, scaled), so the bed's pump stays locked to the drums."""
+    grid = Grid(loop)
+    half = loop.n // 2
+    out = []
+
+    def moved(h, new_slot: float, scale: float):
+        g = copy.copy(h)
+        g.sample = (grid.slot(new_slot) + int(round((h.sample - grid.slot(h.slot)) * scale))) % loop.n
+        g.slot = int(np.floor(new_slot + 1e-9))
+        return g
+
+    if variant == "halftime":
+        for h in hits:
+            if h.slot >= 112:
+                out.append(h)
+            elif h.slot < 56:
+                out.append(moved(h, 2.0 * h.slot, 2.0))
+    elif variant == "doubletime":
+        hat_n = 0
+        for h in hits:
+            g = moved(h, h.slot / 2.0, 0.5)
+            out.append(g)
+            c = copy.copy(g)
+            c.sample, c.slot = g.sample + half, g.slot + 64
+            if h.role == "hat":
+                hat_n += 1
+                if hat_n % 2 == 0:
+                    continue
+            if h.role == "snare" and h.vel < 0.7:
+                continue
+            out.append(c)
+    else:
+        out = list(hits)
+    return sorted(out, key=lambda h: h.sample)
 
 
 # ------------------------------------------------------------------ the loop
@@ -317,7 +418,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     tonic, scale = parse_key(loop.key)
     six = loop.sixteenth * sr
     bar = 16
-    hits = sorted(loop.hits, key=lambda h: h.sample)
+    hits = retime(sorted(loop.hits, key=lambda h: h.sample), p["variant"], loop)
     col = corpus(loop.take, sr)
     colors = col["colors"]
     K = len(colors)
@@ -335,7 +436,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     T = N // HOP
     tt = (np.arange(T) * HOP / sr) / (loop.sixteenth * 4)  # in beats
     bars_f = tt / 4.0
-    base = 1.2 + 0.7 * np.sin(TAU * bars_f / 4.0 + p["color_phase"]) * p["color_span"] + 1.2 * np.clip((bars_f - 4) / 1.0, 0, 1)
+    base = p["color_base"] + 0.7 * np.sin(TAU * bars_f / p["color_period"] + p["color_phase"]) * p["color_span"] + 1.2 * np.clip((bars_f - 4) / 1.0, 0, 1)
     pos = np.clip(base, 0, K - 1.0)
     pos[bars_f >= 4] = np.clip(pos[bars_f >= 4], 0, K - 1.0)
     w = np.exp(-((pos[:, None] - np.arange(K)[None]) ** 2) / 0.5)
@@ -394,19 +495,21 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         pulse_t = np.arange(grid.slot(i + 1) - a) / sr  # the pulse fills its own (swung) slot: no gaps, no overlaps
         hs = role_at.get(i, [])
         depth = (0.10 + (0.08 if i % 2 == 0 else 0.0) + (0.08 if i % 4 == 0 else 0.0))
+        if p["pump_div"] == 2 and i % 2:
+            depth *= 0.3
         for h in hs:
             if h.role == "hat":
                 depth += 0.35 * h.vel
             elif h.role == "snare":
                 depth += 0.15 * h.vel
         depth = min(depth * p["ripple"] * 1.3, 0.85)
-        pu = np.minimum(1.0, pulse_t / 0.010) * np.exp(-pulse_t / 0.075)
+        pu = np.minimum(1.0, pulse_t / 0.010) * np.exp(-pulse_t / p["pump_tau"])
         circ(ripple, a, 1 - depth + depth * pu)
     ripple = uniform_filter1d(ripple, int(0.003 * sr), mode="wrap")  # no gain steps at slot edges
     # thickness ramps in at the second half
     thick = np.clip((np.arange(N) / (six * bar) - p["thick_bar"] + 0.5) / 0.5, 0, 1) ** 1.5
     # ---------------- the bank
-    names = VOICING
+    names = p["voicing"]
     Kr = len(names)
     nseg = len(seg_t)
     tgt = np.zeros((nseg, Kr))
@@ -414,7 +517,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         r = seg_m[si]
         iv = chord_intervals(r % 12, tonic, scale, sus=p["sus"] and (si % 5 == 2))
         for k, (nm, octv, key, g, q, det, ext) in enumerate(names):
-            m = r + octv + (iv[key] if key else 0)
+            m = r + (octv - p["top_drop"] if octv >= 24 else octv) + (iv[key] if key else 0)
             tgt[si, k] = np.log2(mhz(m))
     amps = np.array([v[3] for v in names])
     q0 = np.array([v[4] for v in names]) * p["q_mul"]
@@ -429,9 +532,12 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     res /= np.sqrt(np.mean(res**2)) + 1e-12
     res = np.tanh(1.5 * res) / np.tanh(1.5) * 0.9  # the bed saturates: intermodulation between the chord tones
     res /= np.sqrt(np.mean(res**2)) + 1e-12
-    dry = lp_pump(bed, 260.0 + 2600.0 * np.clip(opn, 0, 1.6) + 900.0 * (1 - ripple) + 150.0 * (1 - duck), float(sr))
+    lowbed = signal.sosfilt(signal.butter(2, p["kick_lp"], "lp", fs=sr, output="sos"), res)  # the bed's own bottom, before it is ducked
+    dry = lp_pump(bed, p["dry_open"] * (260.0 + 2600.0 * np.clip(opn, 0, 1.6) + 900.0 * (1 - ripple) + 150.0 * (1 - duck)), float(sr))
     dry /= np.sqrt(np.mean(dry**2)) + 1e-12
-    bedsig = (p["res_mix"] * res + p["dry_mix"] * dry) * duck * ripple
+    # the bed swells as it thickens and again into the break, so the second half is never the quieter one
+    late = 1.0 + p["late_gain"] * thick + p["late_ramp"] * np.clip((np.arange(N) / (six * bar) - 6.0) / 1.0, 0, 1)
+    bedsig = (p["res_mix"] * res + p["dry_mix"] * dry) * duck * ripple * late
 
     # ---------------- stutters: the bed buffer-repeats (granular), inside the voice
     f1 = int(0.002 * sr)
@@ -467,7 +573,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         v = h.vel
         if h.role == "kick":
             heavy = v >= 0.62
-            y = kick_voice(h, root_at(s), bed, p, sr, heavy)
+            y = kick_voice(h, root_at(s), lowbed, bed, p, sr, heavy)
             g = (0.95 if heavy else 0.40) * vel_gain(v)
         elif h.role == "snare":
             heavy = v >= 0.55
@@ -479,6 +585,8 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
             r = root_at(s)
             y = hat_voice(h, r, chord_intervals(r % 12, tonic, scale), hiss_big, p, sr)
             g = 1.0 * vel_gain(v)
+        if s >= p["thick_bar"] * bar * six:  # the thicker half plays its quiet hits louder, so it is never the thinner half
+            g *= 1.0 + p["late_drums"] * (1.0 if (h.role == "hat" or v < 0.62) else 0.25) * (1.0 + 0.9 * min(1.0, max(0.0, s / (six * bar) - 6.0)))
         drums_seg = y * g
         k = len(drums_seg)
         if s + k > len(drums):
@@ -491,46 +599,65 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
 # ------------------------------------------------------------------ voices
 
 
-def kick_voice(h, root_midi, bed, p, sr, heavy):
-    """The bed's bottom resonators struck by a burst of its own noise and collapsing in pitch."""
+def kick_voice(h, root_midi, lowbed, bed, p, sr, heavy):
+    """The bed collapsing: its own bottom band, read from the moment of the hit at a rate that falls from a
+    few times too fast to normal (every ringing resonator slides down at once), then folded back on itself so
+    the band's partials pile up into a thump. A crack of the bed's highs and the take's own click ride on top."""
     n = int(0.45 * sr)
     t = np.arange(n) / sr
+    N = len(lowbed)
     f0 = float(mhz(root_midi))
     if f0 < 52:
         f0 *= 2
-    dive = f0 * (1 + (2.4 + 2.0 * h.bright) * np.exp(-t / p["dive_tau"]))
-    exc = np.zeros(n)
+    s0 = h.sample % N
+    w = np.take(lowbed, np.arange(s0, s0 + int(1.2 * sr / f0)), mode="wrap")
+    s0 = (s0 + int(np.argmax(w))) % N  # start on a crest of the band so the hit is struck, not faded in
+    rate = 1.0 + (1.6 + 1.4 * h.bright) * p["dive"] * np.exp(-t / p["dive_tau"])
+    ridx = np.cumsum(rate) - rate[0]
+    base = np.floor(ridx).astype(np.int64)
+    fr = ridx - base
+    a0 = np.take(lowbed, s0 + base, mode="wrap")
+    a1 = np.take(lowbed, s0 + base + 1, mode="wrap")
+    body = a0 + fr * (a1 - a0)
+    body /= np.sqrt(np.mean(body[: int(0.05 * sr)] ** 2)) + 1e-9
+    body *= 1.0 / 1.4
+    # an octave-down divider on the band's own zero crossings: the thump under the collapse
+    up = (body[1:] > 0) & (body[:-1] <= 0)
+    flip = np.cumsum(np.concatenate([[0], up])) % 2
+    div = signal.lfilter([1 - np.exp(-TAU * 70.0 / sr)], [1, -np.exp(-TAU * 70.0 / sr)], 2.0 * flip - 1.0)
+    div = signal.lfilter([1 - np.exp(-TAU * 70.0 / sr)], [1, -np.exp(-TAU * 70.0 / sr)], div)
+    drive = p["kick_fold"] * (0.9 + 0.7 * h.vel + 1.6 * h.bright)
+    y = 0.7 * np.tanh(1.3 * body) + 0.6 * np.sin(drive * 1.6 * body) + 1.6 * div  # the band, plus the band folded over itself
+    y *= np.minimum(1.0, t / 0.0012) * np.exp(-t / (p["kick_tail"] + 0.04 * h.vel))
     nb = int(0.006 * sr)
     pos = (h.src * 7 + 12345) % (len(bed) - nb)
-    exc[:nb] = bed[pos : pos + nb] * np.hanning(2 * nb)[nb:] * 0.6
     m = h.mouth[: int(0.012 * sr)] if len(h.mouth) else np.zeros(1)
     m = sketch.filt(m, "lp", 900.0, 0.7, sr) if len(m) > 8 else m
-    exc[: len(m)] += 1.4 * m
-    exc[:24] += (h.bright**1.5) * 14.0 * np.hanning(48)[24:] * bed[pos : pos + 24] / (np.abs(bed[pos : pos + 24]).max() + 1e-9)
-    exc[0] += 3.0 + 3.0 * h.vel
-    y1 = svf_bp(exc, dive, p["kick_q"], float(sr))
-    y2 = svf_bp(exc, dive * 1.5, p["kick_q"] * 1.3, float(sr)) * p["kick_fifth"]
-    y3 = svf_bp(exc, dive * 0.5, p["kick_q"] * 0.8, float(sr)) * 0.5
-    y = y1 + y2 + y3
-    y = y / (np.abs(y).max() + 1e-9)
+    clk = np.zeros(n)
+    clk[:nb] = bed[pos : pos + nb] * np.hanning(2 * nb)[nb:] * 0.6
+    clk[: len(m)] += 1.4 * m
+    clk[:24] += (h.bright**1.5) * 14.0 * np.hanning(48)[24:] * bed[pos : pos + 24] / (np.abs(bed[pos : pos + 24]).max() + 1e-9)
+    clk[0] += 3.0 + 3.0 * h.vel
+    y = y / (np.abs(y).max() + 1e-9) + (0.3 + 1.4 * h.bright) * clk / (np.abs(clk).max() + 1e-9) * np.exp(-t / 0.004)
     sn = svf_bp(np.take(bed, np.arange(pos + nb, pos + nb + n), mode="wrap"), np.full(n, 1800.0 + 1800.0 * h.bright), 1.3, float(sr))
     y += 1.6 * h.bright**2 * sn / (np.abs(sn).max() + 1e-9) * np.exp(-t / 0.007)
-    y = np.tanh(p["kick_drive"] * (0.8 + 0.6 * h.vel + 2.2 * h.bright) * y)
+    y = np.tanh(1.5 * y)
     y *= np.minimum(1.0, t / 0.0015)
     y = sketch.filt(y, "hp", 32.0, 0.7, sr)
+    y = np.tanh(y / (2.4 * np.sqrt(np.mean(y[: int(0.03 * sr)] ** 2)) + 1e-9))  # level by the first 30 ms, so a long sub never shrinks the strike
     y = y / (np.abs(y).max() + 1e-9)
     return fade_out(y, int(0.02 * sr))
 
 
 def snare_voice(h, root_midi, iv, bed, p, sr, heavy, thick_on):
     """Mids of the bed bursting, with the chord's upper partials pinged."""
-    n = int((0.30 if heavy else 0.14) * sr)
+    n = int((0.30 if heavy else 0.14) * p["snare_len"] * sr)
     t = np.arange(n) / sr
     pos = (h.src * 13 + 777) % (len(bed) - n)
     noise = bed[pos : pos + n].copy()
     b = h.bright
     # a band of the bed sweeping up through the mids
-    fc = 700.0 + (500.0 + 5000.0 * b**1.2) * (1 - np.exp(-t / 0.03))
+    fc = 700.0 * p["snare_open"] ** 0.5 + (500.0 + 5000.0 * b**1.2) * p["snare_open"] * (1 - np.exp(-t / 0.03))
     burst = svf_bp(noise, fc, 1.6, float(sr))
     burst *= np.minimum(1.0, t / 0.0008) * np.exp(-t / (0.040 + 0.05 * h.dur))
     # the chord's partials in the mids, struck
@@ -538,7 +665,7 @@ def snare_voice(h, root_midi, iv, bed, p, sr, heavy, thick_on):
     ex[:24] = noise[:24] * 2.0
     ex += burst * 0.5
     rings = np.zeros(n)
-    oct0 = 36 if b < 0.5 else 48
+    oct0 = (36 if b < 0.5 else 48) + p["snare_shift"]
     parts = [0, iv["f"], iv["t"] + 12, 12, iv["f"] + 12]
     if thick_on:
         parts += [iv["s"] + 12, iv["n"], 24]
@@ -578,8 +705,8 @@ def hat_voice(h, root_midi, iv, hiss, p, sr):
     f = float(cands[np.argmin(np.abs(np.log2(cands / target)))])
     y = sketch.comb(g, f, 0.012, sr, 0.15)
     y = y + 0.4 * g
-    y = sketch.filt(y, "hp", 1500.0 + 2500.0 * b, 0.7, sr)
-    y = sketch.filt(y, "lp", 4500.0 * 2.0 ** (1.7 * b), 0.7, sr)
+    y = sketch.filt(y, "hp", (1500.0 + 2500.0 * b) * p["hat_tilt"], 0.7, sr)
+    y = sketch.filt(y, "lp", min(18000.0, 4500.0 * 2.0 ** (1.7 * b) * p["hat_tilt"]), 0.7, sr)
     k = int(p["hat_hold"])
     idx = (np.arange(n) // max(1, k)) * max(1, k)
     y = y[idx]
@@ -603,7 +730,7 @@ def _phrase(c, p, rng, sr):
 
 PALETTE = sketch.Palette(
     name="breath",
-    blurb="Your breaths and room noise become a chord-singing bed that pumps with the beat, with the drums carved out of it.",
+    blurb="Your breath and room noise become a bed that sings chords and pumps with the beat, drums carved out of it. Roll 2 is double-time.",
     hits={"kick": _hit, "snare": _hit, "hat": _hit},
     phrase=_phrase,
     params=params,

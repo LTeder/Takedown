@@ -22,13 +22,22 @@ other.
   crosses into pitch on a chord tone, so the beat turns melodic.
 
 The pattern, swing, velocities and brightness are the founder's as played;
-nothing is added except the rolls between hits. Per-voice drive (tanh) is
+nothing is added except the rolls between hits. That is roll 1 ("asis"). A
+reroll (params(rng) not None) picks one of two designed variants: "double"
+(every hit kept, hats doubled, bass an octave up and chopped into 16ths from
+bar 1, a quiet tuned tick every 3 sixteenths against the founder's 4, rolls
+everywhere, bright inharmonic partials) or "half" (backbeat moved to beat 3,
+fills and hats thinned, wide low pulsarets, a deeper kick), then jitters
+within it. The kick's pitch and formant both land on the bass note inside
+about 100 ms and the bass is then a steady pulse train. Snare tones carry a
+wandering formant, inharmonic partials and a noise burst per pulse. Per-voice drive (tanh) is
 the only mangle; no bus effects. The hat pulsarets are narrow and a little
 aliased on purpose (no oversampling).
 """
 
 from __future__ import annotations
 
+import copy
 import sys
 import zlib
 from pathlib import Path
@@ -177,40 +186,78 @@ class Key:
 # ------------------------------------------------------------------ params
 
 
+BASE = dict(
+    variant="asis",  # how the founder's pattern is played: asis | half | double
+    sub=1.0,  # kick drop target, octaves below the bass note
+    hi_mul=2.0,  # kick sweep start above the target, scaled by velocity
+    kick_tau=0.02, hold=0.03, lift_tau=0.022,  # the thud: fall, then lift onto the note, all inside ~100 ms
+    f_tau=0.024,  # the formant's own sweep lands in the same ~100 ms, then the bass pulse train sits still
+    k0=1.35, k1=2.6, duty=0.78, a2=0.45, a3=0.55, r2=2.41,
+    duck=0.92, duck_tau=0.055, sus=0.1, hold_len=1.0, sub_mix=0.8, mask_from=4, mask_prob=0.65,
+    masks=((1, 1, 1, 1), (1, 0, 1, 1), (1, 1, 0, 1), (1, 0, 1, 0), (1, 1, 1, 0)), mask_div=0.5,
+    sn_deg=(2, 4), sn_walk=(2, 4, 6, 7, 4, 2), sn_dur=0.095, sn_r0=16.0, sn_tail=0.13,
+    sn_k=1.4, sn_duty=0.55, sn_noise=0.9, sn_r2=2.7, sn_r3=4.3, sn_jit=0.07,
+    hat_hi=5200.0, hat_ratio=1.47, hat_knock=0.35, hat_mouth=1.0, hat_extra=0,
+    roll_a=0.3, roll_b=0.6, cross_b=0.8, roll_r0=9.0, roll_end=36.0, roll_mouth=0.8,
+    drive_low=2.2, bass_oct=1.0, low_gain=1.0, sn_gain=1.3, tone_lo=52, ghosts=0.0, ghost_step=3,
+)
+
+# Designed variants: what the pattern does, and how the pulsarets are made.
+VARIANTS = dict(
+    # backbeat on beat 3, one snare per bar plus thinned fills, long held bass, wide low pulsarets, vowel-like partials
+    half=dict(
+        variant="half", sub=1.5, duty=1.0, r2=1.59, a2=0.6, a3=0.35, k0=1.0, k1=2.6, sub_mix=0.8, hold_len=0.7, sus=0.06, low_gain=0.8, sn_gain=1.7,
+        sn_deg=(4, 7), sn_dur=0.16, sn_r0=10.0, sn_tail=0.2, sn_k=1.0, sn_duty=0.7, sn_noise=1.0, sn_r2=1.9, sn_r3=3.3,
+        hat_ratio=1.83, hat_hi=4300.0, hat_knock=0.5, roll_a=0.2, roll_b=0.45, roll_r0=6.0, roll_end=22.0,
+        mask_div=1.0, mask_prob=0.5, drive_low=2.7, tone_lo=45, duck=0.96,
+    ),
+    # every hit kept, hats doubled, bass chopped into 16ths from bar 1, a 3-against-4 tuned tick, rolls everywhere, bright metal partials
+    double=dict(
+        variant="double", sub=1.5, duty=0.4, r2=3.76, a2=0.55, a3=0.5, k0=2.1, k1=3.6, sub_mix=0.9, bass_oct=2.0, mask_from=0,
+        mask_prob=0.85, mask_div=0.25, masks=((1, 1, 1, 0), (1, 0, 1, 1), (1, 1, 0, 1), (1, 0, 1, 0), (0, 1, 1, 1)),
+        sn_deg=(5, 7), sn_walk=(5, 7, 9, 6, 7, 4), sn_dur=0.07, sn_r0=20.0, sn_tail=0.09, sn_k=1.8, sn_duty=0.4,
+        sn_noise=1.2, sn_r2=3.1, sn_r3=5.2, hat_hi=6400.0, hat_ratio=1.31, hat_extra=2, hat_knock=0.2,
+        roll_a=0.75, roll_b=0.9, cross_b=0.9, roll_r0=12.0, roll_end=50.0, drive_low=2.4, ghosts=0.45, ghost_step=3,
+        duck=0.9, tone_lo=57, sn_gain=1.45, sus=0.09,
+    ),
+)
+
+
 def params(rng) -> dict:
-    d = dict(
-        sub=1.0,  # kick drop target, octaves below the bass note
-        hi_mul=2.0,  # kick sweep start above the target, scaled by velocity
-        kick_tau=0.024, hold=0.085, lift_tau=0.035,
-        k0=1.7, k1=2.6, duty=0.78, a2=0.45, a3=0.55, r2=2.41,
-        duck=0.92, duck_tau=0.055, sus=0.08, hold_len=1.0, sub_mix=0.6, mask_from=4, mask_prob=0.65,
-        masks=((1, 1, 1, 1), (1, 0, 1, 1), (1, 1, 0, 1), (1, 0, 1, 0), (1, 1, 1, 0)),
-        sn_deg=(2, 4), sn_walk=(2, 4, 6, 7, 4, 2), sn_dur=0.095, sn_r0=16.0, sn_tail=0.13,
-        sn_k=1.4, sn_duty=0.55,
-        hat_hi=5200.0, hat_ratio=1.47, hat_knock=0.35, hat_mouth=1.0,
-        roll_a=0.3, roll_b=0.6, cross_b=0.8, roll_r0=9.0, roll_end=36.0, roll_mouth=0.8,
-        drive_low=2.2, bass_oct=1.0, low_gain=1.0, tone_lo=52,
-    )
+    d = dict(BASE)
     if rng is None:
         return d
-    d.update(
-        sub=float(rng.choice([1.0, 1.0, 2.0])), hi_mul=rng.uniform(1.4, 3.0),
-        kick_tau=rng.uniform(0.016, 0.035), hold=rng.uniform(0.06, 0.12), lift_tau=rng.uniform(0.02, 0.06),
-        k0=rng.uniform(0.9, 2.8), k1=rng.uniform(2.0, 5.0), duty=rng.uniform(0.45, 1.0),
-        a2=rng.uniform(0.2, 0.7), a3=rng.uniform(0.3, 0.8), r2=float(rng.choice([2.41, 1.59, 3.76, 2.0])),
-        sus=rng.uniform(0.06, 0.2), duck=rng.uniform(0.75, 0.97), duck_tau=rng.uniform(0.035, 0.08), mask_prob=rng.uniform(0.5, 0.9),
-        masks=tuple(tuple(int(v) for v in rng.integers(0, 2, 4)) for _ in range(5)),
-        sn_deg=(int(rng.choice([2, 4, 5])), int(rng.choice([4, 6, 7]))),
-        sn_walk=tuple(int(v) for v in rng.choice([2, 4, 5, 6, 7, 9], 6)),
-        sn_dur=rng.uniform(0.075, 0.12), sn_r0=rng.uniform(11.0, 22.0), sn_tail=rng.uniform(0.09, 0.18),
-        sn_k=rng.uniform(1.0, 1.9), sn_duty=rng.uniform(0.4, 0.8),
-        hat_hi=rng.uniform(3800.0, 7200.0), hat_ratio=float(rng.choice([1.47, 1.83, 2.09, 1.31])),
-        hat_knock=rng.uniform(0.15, 0.55),
-        roll_a=rng.uniform(0.2, 0.4), roll_b=rng.uniform(0.45, 0.75), cross_b=rng.uniform(0.55, 0.9),
-        roll_r0=rng.uniform(6.0, 14.0), roll_end=rng.uniform(26.0, 55.0), drive_low=rng.uniform(1.6, 3.0), low_gain=rng.uniform(0.85, 1.15), tone_lo=int(rng.choice([45, 52, 57])),
-        bass_oct=float(rng.choice([1.0, 1.0, 0.5])),
-    )
-    d["masks"] = tuple(m if any(m) else (1, 1, 1, 1) for m in d["masks"])
+    name = ("double", "half")[int(rng.integers(0, 2))]
+    d.update(VARIANTS[name])
+    u = rng.uniform
+    d["sub"] = float(d["sub"] * u(0.85, 1.15))
+    d["hi_mul"] = u(1.4, 3.0)
+    d["kick_tau"] = u(0.016, 0.028)
+    d["hold"] = u(0.02, 0.04)
+    d["lift_tau"] = u(0.018, 0.028)
+    d["f_tau"] = u(0.018, 0.03)
+    d["k0"] = d["k0"] * u(0.8, 1.25)
+    d["duty"] = float(np.clip(d["duty"] * u(0.85, 1.15), 0.4, 1.05))
+    d["a2"] = float(np.clip(d["a2"] * u(0.8, 1.25), 0.2, 0.8))
+    d["a3"] = float(np.clip(d["a3"] * u(0.8, 1.25), 0.2, 0.8))
+    d["r2"] = d["r2"] * u(0.96, 1.04)
+    d["sus"] = d["sus"] * u(0.8, 1.3)
+    d["duck_tau"] = u(0.035, 0.08)
+    d["sub_mix"] = d["sub_mix"] * u(0.85, 1.2)
+    d["masks"] = tuple(tuple(int(v) for v in rng.integers(0, 2, 4)) for _ in range(5)) if rng.random() < 0.5 else d["masks"]
+    d["masks"] = tuple(m if sum(m) >= 2 else (1, 1, 1, 0) for m in d["masks"])
+    d["sn_walk"] = tuple(int(v) for v in rng.choice([2, 4, 5, 6, 7, 9], 6))
+    d["sn_dur"] = d["sn_dur"] * u(0.85, 1.2)
+    d["sn_r0"] = d["sn_r0"] * u(0.8, 1.25)
+    d["sn_tail"] = d["sn_tail"] * u(0.85, 1.2)
+    d["sn_k"] = d["sn_k"] * u(0.85, 1.2)
+    d["sn_duty"] = d["sn_duty"] * u(0.85, 1.2)
+    d["hat_hi"] = d["hat_hi"] * u(0.85, 1.15)
+    d["hat_ratio"] = float(rng.choice([d["hat_ratio"], 1.47, 2.09]))
+    d["roll_end"] = d["roll_end"] * u(0.8, 1.25)
+    d["drive_low"] = d["drive_low"] * u(0.85, 1.15)
+    d["low_gain"] = d["low_gain"] * u(0.9, 1.15)
+    d["ghost_step"] = int(rng.choice([3, 3, 5]))
     return d
 
 
@@ -239,9 +286,36 @@ class Score:
         self.key = Key(loop.key)
         self.bs = np.array([b.start for b in loop.bass])
         self.bm = np.array([b.midi for b in loop.bass])
-        self.hits = sorted(loop.hits, key=lambda h: h.sample)
         self.six = loop.sixteenth
+        self.hits = self.shape(sorted(loop.hits, key=lambda h: h.sample))
         self.sn_idx = {h.sample: i for i, h in enumerate(x for x in self.hits if x.role == "snare")}
+
+    def shape(self, hits):
+        """The relationship to the performance. asis and double keep every hit; half-time moves the backbeat to beat 3 and thins the rest."""
+        if self.p["variant"] != "half":
+            return hits
+        out = []
+        for h in hits:
+            s = h.slot % 16
+            if h.slot == 64:
+                out.append(h)
+            elif h.role == "snare":
+                if s == 12:
+                    h2 = copy.copy(h)
+                    h2.sample = h.sample - int(round(4 * self.six * self.sr))
+                    h2.slot = h.slot - 4
+                    out.append(h2)
+                elif s != 4 and self.rng("hs", h.sample).random() < 0.4:
+                    out.append(h)
+            elif h.role == "kick":
+                if s not in (8, 9):
+                    out.append(h)
+            elif h.role == "hat":
+                if s % 8 in (6, 7):
+                    out.append(h)
+            else:
+                out.append(h)
+        return out
 
     def rng(self, tag: str, a: int, b: int = 0):
         return np.random.default_rng([self.roll, zlib.crc32(tag.encode()), int(a), int(b)])
@@ -287,6 +361,39 @@ class Score:
 
 
 # ------------------------------------------------------------------ voices
+
+NG, NL = 8, 1200
+
+
+def noise_tabs(bag: Bag, sc: Score) -> list:
+    """Eight short bursts of filtered noise, made here (no recorded audio): pulsarets that read different ones sound different."""
+    out = []
+    for g in range(NG):
+        key = 900000 + g
+        if key not in bag.tab_at:
+            x = sc.rng("noise", g).standard_normal(NL)
+            x = filt(x, "hp", 700.0, 0.7, sc.sr)
+            x = x / (np.abs(x).max() + 1e-9) * np.hanning(2 * NL)[NL:] ** 0.5
+            bag.table(key, x)
+        out.append(bag.tab_at[key])
+    return out
+
+
+def add_n(bag: Bag, sc: Score, st, t, amp, wid, fm, tg, tr=1.0, **kw) -> None:
+    """bag.add with a noise burst per pulsaret, a different one for neighbouring pulses."""
+    t = np.atleast_1d(np.asarray(t, float))
+    tabs = noise_tabs(bag, sc)
+    g = np.arange(t.size) % NG
+    for i in range(NG):
+        sel = g == i
+        if not sel.any():
+            continue
+
+        def sl(v):
+            return v[sel] if np.ndim(v) > 0 else v
+
+        bag.add(st, t[sel], sl(amp), sl(wid), sl(fm), tab=tabs[i], tg=sl(tg), tr=tr, **{k: sl(v) for k, v in kw.items()})
+
 
 
 def duck(ta: np.ndarray, hits_t: np.ndarray, depth: float, tau: float) -> np.ndarray:
@@ -339,7 +446,7 @@ def low_voice(bag: Bag, sc: Score) -> None:
         tt = t[idx]
         b = e["brt"]
         # the formant is anchored in Hz by brightness, not by pitch, so a brighter mouth is a brighter kick whatever the note
-        fm = np.clip(0.9 * rate[idx] + p["k0"] * (90.0 + 520.0 * b**1.2) * (0.45 + p["k1"] * 0.45 * np.exp(-tt / 0.09)), 90.0, 3600.0)
+        fm = np.clip(0.9 * rate[idx] + p["k0"] * (90.0 + 520.0 * b**1.2) * (0.45 + p["k1"] * 0.45 * np.exp(-tt / p["f_tau"])), 90.0, 3600.0)
         wid = np.clip(p["duty"] * (0.8 + 0.5 * b) / rate[idx], 0.0008, 0.03)
         att = 1.0 - np.exp(-tt / 0.0016)
         env = att * (p["sus"] + (1.0 - p["sus"]) * np.exp(-tt / 0.08))
@@ -349,7 +456,7 @@ def low_voice(bag: Bag, sc: Score) -> None:
         amp = amp * np.where(k % 2 == 0, 1.0, 0.82)  # a faint sub-harmonic ghost: every other pulse a little softer
         if sc.bar(s) >= p["mask_from"] and sc.rng("mask", s).random() < p["mask_prob"]:
             pat = p["masks"][int(sc.rng("maskpat", s).integers(0, len(p["masks"])))]
-            step = (tt / (0.5 * sc.six)).astype(int) % len(pat)
+            step = (tt / (p["mask_div"] * sc.six)).astype(int) % len(pat)
             amp = amp * np.array(pat)[step]
         amp = amp * duck((s + tm) / sr, sn_t, p["duck"], p["duck_tau"])
         bag.add(LOW, (s + tm) / sr, amp, wid, fm, r2=p["r2"], a2=p["a2"], a3=p["a3"])
@@ -386,7 +493,7 @@ def snare_voice(bag: Bag, sc: Score, rolls: dict) -> None:
             amp = v * (0.25 + 0.55 * u**1.3)
             fm = (2300.0 + 1500.0 * b) * (1 - u**0.8) + np.minimum(0.5 * rate + p["sn_k"] * (150.0 + 1300.0 * b**1.4), 2800.0) * u**0.8
             wid = np.clip(0.0035 * (1 - u) + p["sn_duty"] * (0.8 + 0.6 * b) / rate * u, 0.0015, 0.02)
-            bag.add(SNARE, t0 + tau, amp, wid, fm, a2=0.5, a3=0.35, tab=tb, tg=0.5 * (1 - u) * p["hat_mouth"], tr=1.3)
+            bag.add(SNARE, t0 + tau, amp, wid, fm, r2=p["sn_r2"], a2=0.5, r3=p["sn_r3"], a3=0.35, tab=tb, tg=0.5 * (1 - u) * p["hat_mouth"], tr=1.3)
         L = p["sn_tail"] * (0.7 + 0.6 * h.vel)  # the tone: the train has reached the pitch
         n = int(L * sr)
         rt = ft * (1.0 + 0.006 * np.exp(-np.arange(n) / sr / 0.02))
@@ -396,7 +503,11 @@ def snare_voice(bag: Bag, sc: Score, rolls: dict) -> None:
         amp = 0.95 * v * np.exp(-tt / (L / 2.6)) * np.minimum(1.0, (L - tt) / 0.015) * (1 - 0.25 * (k % 2))
         wid = np.clip(p["sn_duty"] * (0.8 + 0.6 * b) / ft, 0.0006, 0.02)
         fm = np.minimum(0.5 * ft + p["sn_k"] * (150.0 + 1300.0 * b**1.4) * (1.0 - 0.3 * (1 - np.exp(-tt / 0.05))), 2800.0)
-        bag.add(SNARE, t0 + d + tmm / sr, amp, wid, fm, a2=0.5, a3=0.4, r2=2.0)
+        jr = sc.rng("snj", h.sample)  # a formant that wanders and a noise burst per pulse: a snare's body, not a ping
+        fm = fm * (1.0 + p["sn_jit"] * jr.standard_normal(len(idx)))
+        amp = amp * (1.0 + 0.15 * jr.standard_normal(len(idx)))
+        add_n(bag, sc, SNARE, t0 + d + tmm / sr, amp, wid, fm, p["sn_noise"] * (0.5 + 0.5 * np.exp(-tt / (L / 3.0))), tr=1.0,
+              a2=0.6, r2=p["sn_r2"], a3=0.5, r3=p["sn_r3"])
 
 
 def hat_voice(bag: Bag, sc: Score) -> None:
@@ -404,18 +515,41 @@ def hat_voice(bag: Bag, sc: Score) -> None:
     for h in [x for x in sc.hits if x.role == "hat"]:
         t0 = h.sample / sr
         v, b = float(vel_gain(h.vel)), h.bright
-        npu = 1 + int(h.vel > 0.55) + int(h.dur > 0.2)
+        npu = 1 + int(h.vel > 0.55) + int(h.dur > 0.2) + p["hat_extra"]
         tb = mouth_table(bag, h, sr, 2500.0, 6.0)
         base = p["hat_hi"] * (0.8 + 0.5 * b)
         wid0 = 0.0009 + 0.0026 * b  # width opened by brightness
         for j in range(npu):
             tj = t0 + j * (0.0028 + 0.0008 * j)
-            f = min(base * p["hat_ratio"] ** j, 14000.0)
-            bag.add(HAT, [tj], v * (0.9 - 0.25 * j), wid0 * (1 + 0.5 * j), f, a2=0.5, r2=1.9, skew=0.55,
+            f = min(base * p["hat_ratio"] ** (j % 4) * (1.0 + 0.04 * j * (p["hat_extra"] > 0)), 14000.0)
+            bag.add(HAT, [tj], v * max(0.9 - 0.25 * j, 0.12), wid0 * (1 + 0.5 * j), f, a2=0.5, r2=1.9, skew=0.55,
                     tab=tb if j == 0 else None, tg=p["hat_mouth"] if j == 0 else 0.0, tr=2.2)
         # a tuned knock: a woody pulsaret on a chord tone, so even the hat belongs to the key
         kn = float(hz(sc.key.into(sc.key.step(sc.note_at(h.sample), 4), 76, 90)))
         bag.add(HAT, [t0 + 0.0005], p["hat_knock"] * v, 0.006, kn, a2=0.4, r2=1.5, skew=0.45)
+
+
+def ghost_voice(bag: Bag, sc: Score) -> None:
+    """Polymeter: a quiet tuned tick every `ghost_step` sixteenths across the bars, a grid that slides against the founder's four."""
+    p, sr = sc.p, sc.sr
+    if p["ghosts"] <= 0:
+        return
+    ht = np.array([h.sample for h in sc.hits])
+    k = 0
+    while True:
+        smp = int(round(k * p["ghost_step"] * sc.six * sr))
+        if smp >= sc.loop.n - int(0.1 * sr):
+            break
+        r = sc.rng("ghost", k)
+        k += 1
+        if r.random() > 0.8 or (len(ht) and np.abs(ht - smp).min() < 0.035 * sr) or sc.bar(smp) < 1:
+            continue
+        deg = (0, 2, 4, 5, 6)[int(r.integers(0, 5))]
+        f = float(hz(sc.key.into(sc.key.step(sc.note_at(smp), deg), 62, 80)))
+        a = p["ghosts"] * (0.5 + 0.5 * r.random())
+        n = 2 + int(r.integers(0, 3))
+        t = smp / sr + np.arange(n) * (1.0 / (f * 0.5))
+        add_n(bag, sc, ROLL, t, a * 0.7 ** np.arange(n), 0.7 / f * 2, f * 2.0, 0.5, tr=1.4, a2=0.5, r2=p["sn_r2"], a3=0.3, r3=p["sn_r3"])
 
 
 def roll_voice(bag: Bag, sc: Score, rolls: dict) -> None:
@@ -470,6 +604,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     snare_voice(bag, sc, rolls)
     hat_voice(bag, sc)
     roll_voice(bag, sc, rolls)
+    ghost_voice(bag, sc)
     n = loop.n + sr  # a second of tail; wrap folds it onto the start
     st = bag.render(n, sr)
     out = np.zeros(n)
@@ -477,13 +612,13 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         x = filt(st[i], "hp", 28.0, 0.7, sr)  # the windows are slightly asymmetric: no DC
         ref = np.percentile(np.abs(x[np.abs(x) > 1e-6]), 99.0) if np.any(np.abs(x) > 1e-6) else 1.0
         x = np.tanh((p["drive_low"] if i == LOW else DRIVE[i]) * 0.45 * x / ref)
-        out += STREAM_GAIN[i] * (p["low_gain"] if i == LOW else 1.0) * x
+        out += STREAM_GAIN[i] * (p["low_gain"] if i == LOW else p["sn_gain"] if i == SNARE else 1.0) * x
     return out / (np.abs(out).max() + 1e-9) * 0.9
 
 
 PALETTE = sketch.Palette(
     name="pulsar",
-    blurb="Everything is a train of tiny pulses: drum rolls speed up into notes of the key, and the kick sweeps into a buzzing bass.",
+    blurb="Everything is made of tiny pulses: rolls speed up into notes, kicks thud into a buzzing bass. Roll 2 chops it double-time.",
     hits={},
     phrase=lambda c, p, rng, sr: np.zeros(len(c.f)),
     params=params,

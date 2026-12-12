@@ -19,6 +19,19 @@ is the chaos settling on the hum. Bars 5-8 push all of it: more injection,
 less damping, more drive, longer tails, and extra ghost bursts from the
 founder's off-beat snares. The last bar nearly runs away.
 
+Real chaos, not held notes: each stage's cutoff is pushed by another stage's
+output (self-FM, wired one way round or the other), the two delay taps have
+incommensurate lengths, the fold is cross-coupled to the filter outputs, the
+coupling and the filter ratios random-walk inside each burst, and sample-rate
+jitter on the cutoff keeps a squeal off any clean line. Snare and ghost run at
+loop gain well above 1 with a hot fold, where the network has no stable
+cycle; the kick's low band still settles onto the hum's note.
+
+Rerolls are siblings, not copies. params(rng) picks "asplayed" (both
+backbeats, short bursts, kick on every founder kick, reversed ring, tanh
+kick) or "poly" (the snare network fires every 6 sixteenths, three against
+four, long folds, wide ratios), then jitters inside it. Roll 1 is half-time.
+
 Stability: filters are linear and the feedback path is tanh/sin-bounded, so
 the network cannot grow without bound; a DC blocker sits in the loop, and the
 output has a hard clip and a NaN guard. Run at 2x and decimated, so the
@@ -42,11 +55,11 @@ import sketch  # noqa: E402
 OVER = 2
 A_MINOR = (0, 2, 3, 5, 7, 8, 10)  # pitch classes relative to A
 ESC = (0.0, 0.0, 0.0, 0.0, 0.2, 0.45, 0.72, 1.0)
-LEVELS = {"kick": 1.0, "snare": 1.4, "ghost": 1.2, "hat": 2.0}
+LEVELS = {"kick": 3.2, "snare": 1.0, "ghost": 0.9, "hat": 2.2}
 
 
-def vel_gain(v: float) -> float:
-    return 10 ** ((v - 1) * 20 / 20)
+def vel_gain(v: float, k: float = 1.0) -> float:
+    return 10 ** ((v - 1) * k)
 
 
 def hz_of(m: float) -> float:
@@ -67,7 +80,7 @@ def scale_up(midi: int, steps: int) -> int:
 
 
 @njit
-def chaos(inj, G, F1, F2, F3, DR, A, q1, q2, q3, a1, a2, a3, cross, d0, mod, fold, sr, out):
+def chaos(inj, G, F1, F2, F3, DR, A, FM, CR, q1, q2, q3, a1, a2, a3, d0, d1r, mod, fold, xf, dcr, ring, sr, out):
     n = len(inj)
     buf = np.zeros(4096)
     wp = 0
@@ -77,12 +90,20 @@ def chaos(inj, G, F1, F2, F3, DR, A, q1, q2, q3, a1, a2, a3, cross, d0, mod, fol
     dcx = 0.0
     dcy = 0.0
     ym = 0.0
+    y1p = 0.0
+    y2p = 0.0
     k1, k2, k3 = 1.0 / q1, 1.0 / q2, 1.0 / q3
     lim = 0.45 * sr
     for i in range(n):
         u = inj[i] + G[i] * fb
         # stage 1
-        g = math.tan(math.pi * min(F1[i], lim) / sr)
+        # self-FM: each stage's centre frequency is pushed by the output of the stage before it in the ring
+        fm = FM[i]
+        if ring == 0:
+            mA, mB, mC = y3p, y1p, y2p
+        else:  # the ring wired the other way round: stage 1 is pushed by stage 2, stage 2 by 3, stage 3 by 1
+            mA, mB, mC = y2p, y3p, y1p
+        g = math.tan(math.pi * min(F1[i] * max(1.0 + fm * math.tanh(4.0 * mA), 0.35), lim) / sr)
         hp = (u - (k1 + g) * s1a - s2a) / (1 + k1 * g + g * g)
         bp = g * hp + s1a
         s1a = g * hp + bp
@@ -90,8 +111,8 @@ def chaos(inj, G, F1, F2, F3, DR, A, q1, q2, q3, a1, a2, a3, cross, d0, mod, fol
         s2a = g * bp + lp
         y1 = k1 * bp
         # stage 2, fed through its own saturator, plus a little of stage 3's last output
-        v = math.tanh(DR[i] * y1) + cross * y3p
-        g = math.tan(math.pi * min(F2[i], lim) / sr)
+        v = math.tanh(DR[i] * y1) + CR[i] * y3p
+        g = math.tan(math.pi * min(F2[i] * max(1.0 + fm * math.tanh(4.0 * mB), 0.35), lim) / sr)
         hp = (v - (k2 + g) * s1b - s2b) / (1 + k2 * g + g * g)
         bp = g * hp + s1b
         s1b = g * hp + bp
@@ -99,7 +120,7 @@ def chaos(inj, G, F1, F2, F3, DR, A, q1, q2, q3, a1, a2, a3, cross, d0, mod, fol
         s2b = g * bp + lp
         y2 = k2 * bp
         # stage 3
-        g = math.tan(math.pi * min(F3[i], lim) / sr)
+        g = math.tan(math.pi * min(F3[i] * max(1.0 + fm * math.tanh(4.0 * mC), 0.35), lim) / sr)
         w = y2 + 0.35 * u
         hp = (w - (k3 + g) * s1c - s2c) / (1 + k3 * g + g * g)
         bp = g * hp + s1c
@@ -108,14 +129,16 @@ def chaos(inj, G, F1, F2, F3, DR, A, q1, q2, q3, a1, a2, a3, cross, d0, mod, fol
         s2c = g * bp + lp
         y3 = k3 * bp
         y3p = y3
+        y1p = y1
+        y2p = y2
         m = a1 * y1 + a2 * y2 + a3 * y3
         # a short delay whose length wobbles with the loop's own level
         buf[wp] = m
         dt = d0 * (1.0 + mod * ym)
         if dt < 2.0:
             dt = 2.0
-        if dt > 4000.0:
-            dt = 4000.0
+        if dt > 2400.0:
+            dt = 2400.0
         rp = wp - dt
         if rp < 0:
             rp += 4096.0
@@ -125,14 +148,29 @@ def chaos(inj, G, F1, F2, F3, DR, A, q1, q2, q3, a1, a2, a3, cross, d0, mod, fol
         if i1 >= 4096:
             i1 = 0
         dl = buf[i0] * (1 - fr) + buf[i1] * fr
+        # a second tap at an incommensurate length, wobbling the other way
+        dt2 = d0 * d1r * (1.0 - 0.7 * mod * ym)
+        if dt2 < 2.0:
+            dt2 = 2.0
+        if dt2 > 2400.0:
+            dt2 = 2400.0
+        rp = wp - dt2
+        if rp < 0:
+            rp += 4096.0
+        i0 = int(rp)
+        fr = rp - i0
+        i1 = i0 + 1
+        if i1 >= 4096:
+            i1 = 0
+        dl = 0.6 * dl + 0.5 * (buf[i0] * (1 - fr) + buf[i1] * fr)
         wp += 1
         if wp >= 4096:
             wp = 0
         if fold:
-            x = math.sin(1.4 * DR[i] * dl)
+            x = math.sin(1.4 * DR[i] * (dl + xf * G[i] * (y1p - y2p)))  # cross-coupled fold
         else:
             x = math.tanh(DR[i] * dl)
-        yb = x - dcx + 0.995 * dcy  # DC blocker in the loop
+        yb = x - dcx + dcr * dcy  # DC blocker in the loop
         dcx = x
         dcy = yb
         fb = yb
@@ -145,6 +183,8 @@ def chaos(inj, G, F1, F2, F3, DR, A, q1, q2, q3, a1, a2, a3, cross, d0, mod, fol
             dcy = 0.0
             ym = 0.0
             y3p = 0.0
+            y1p = 0.0
+            y2p = 0.0
             o = 0.0
             for j in range(4096):
                 buf[j] = 0.0
@@ -168,8 +208,17 @@ def build_system(n, evs, spec, fnote, rng, sr):
     F1 = np.full(n, 200.0)
     A = np.zeros(n)
     DR = np.full(n, spec["drive"])
+    FM = np.zeros(n)
+    W2, W3 = np.ones(n), np.ones(n)  # the other two filters' frequencies drift against the first, so the ratios do not hold
+    w2 = signal.lfilter([0.003], [1, -0.997], rng.standard_normal(n))
+    w3 = signal.lfilter([0.003], [1, -0.997], rng.standard_normal(n))
+    w2, w3 = w2 / (np.abs(w2).max() + 1e-9), w3 / (np.abs(w3).max() + 1e-9)
+    CR = np.full(n, spec["cross"])
+    cw = signal.lfilter([0.003], [1, -0.997], rng.standard_normal(n))  # coupling random walk, ~150 ms memory at 2x
+    cw = cw / (np.abs(cw).max() + 1e-9)
     inj = 1e-6 * rng.standard_normal(n)
     noise = rng.standard_normal(n)
+    jit = rng.standard_normal(n)  # sample-rate jitter on the cutoff: phase noise that keeps a squeal from settling to a clean line
     wob = signal.lfilter([0.02], [1, -0.98], rng.standard_normal(n))  # slow random walk, ~10 ms memory at 2x
     wob = wob / (np.abs(wob).max() + 1e-9)
     fw = signal.lfilter([0.004], [1, -0.996], rng.standard_normal(n))
@@ -191,9 +240,16 @@ def build_system(n, evs, spec, fnote, rng, sr):
         g_end = spec["g_end"] + (spec["g_end_max"] - spec["g_end"]) * es
         tau_g = spec["tau_g"] * (1 + 1.5 * es)
         G[a:b] = (g_end + (spec["g_pk"] * (0.8 + 0.4 * e.vel) - g_end) * np.exp(-t / tau_g)) * (1 + spec["wob"] * (1 + es) * wob[a:b])
+        # self-FM depth and the coupling's random walk are strongest in the burst; both ease off as it collapses
+        FM[a:b] = spec["fm"] * (1 + 0.5 * es) * (spec["fm_end"] + (1 - spec["fm_end"]) * np.exp(-t / (spec["fm_tau"] * (1 + es))))
+        rw = spec["rwalk"] * (1 + es) * (spec["fm_end"] + (1 - spec["fm_end"]) * np.exp(-t / (spec["fm_tau"] * (1 + es))))
+        W2[a:b] = 1 + rw * w2[a:b]
+        W3[a:b] = 1 + rw * w3[a:b]
+        F1[a:b] *= 1 + spec["fjit"] * (1 + 0.5 * es) * (0.3 + 0.7 * np.exp(-t / spec["fm_tau"])) * jit[a:b]
+        CR[a:b] = spec["cross"] * (1 + spec["cwalk"] * (1 + es) * cw[a:b])
         DR[a:b] = spec["drive"] * (1 + 0.6 * es) * (0.8 + 0.5 * e.brt)
         amp = spec["a_sus"] + (1 - spec["a_sus"]) * np.exp(-t / spec["tau_a"])
-        A[a:b] = amp * vel_gain(e.vel) * (0.9 + 0.2 * es) * (1 + spec["awob"] * aw[a:b] * (1 - np.exp(-t / 0.05)))
+        A[a:b] = amp * vel_gain(e.vel, spec["vexp"]) * (0.9 + 0.2 * es) * (1 + spec["awob"] * aw[a:b] * (1 - np.exp(-t / 0.05)))
         # carve: a short fade at the cut, silence and idle gain after it
         cut = e.tc - a
         if 0 < cut < b - a:
@@ -208,6 +264,9 @@ def build_system(n, evs, spec, fnote, rng, sr):
         pulse = int(spec["pulse"] * sr)
         if pulse > 2:
             inj[a : a + pulse] += spec["inj_pulse"] * e.vel * (1 + 0.7 * es) * np.sin(np.pi * np.arange(pulse) / pulse)[: n - a]
+        sus = spec["noise_sus"]
+        if sus > 0:  # a little noise all through the burst keeps it off any limit cycle
+            inj[a:b] += sus * e.vel * (1 + es) * noise[a:b] * np.exp(-t / 0.25)
         tn = spec["noise_tau"]
         if tn > 0:
             nl = min(b - a, int(6 * tn * sr))
@@ -219,14 +278,14 @@ def build_system(n, evs, spec, fnote, rng, sr):
     active = np.flatnonzero(A > 0)
     if len(active):
         F1 = np.where(A > 0, F1, np.interp(np.arange(n), active, F1[active]))
-    return G, F1, A, DR, inj
+    return G, F1, A, DR, FM, CR, W2, W3, inj
 
 
 def run_system(n, evs, spec, fnote, rng, sr):
-    G, F1, A, DR, inj = build_system(n, evs, spec, fnote, rng, sr)
+    G, F1, A, DR, FM, CR, W2, W3, inj = build_system(n, evs, spec, fnote, rng, sr)
     out = np.zeros(n)
-    chaos(inj, G, F1, F1 * spec["r2"], F1 * spec["r3"], DR, A, spec["q"][0], spec["q"][1], spec["q"][2],
-          spec["mix"][0], spec["mix"][1], spec["mix"][2], spec["cross"], spec["delay"], spec["mod"], spec["fold"], float(sr), out)
+    chaos(inj, G, F1, F1 * spec["r2"] * W2, F1 * spec["r3"] * W3, DR, A, FM, CR, spec["q"][0], spec["q"][1], spec["q"][2],
+          spec["mix"][0], spec["mix"][1], spec["mix"][2], spec["delay"], spec["d1r"], spec["mod"], spec["fold"], spec["xf"], spec["dcr"], spec["ring"], float(sr), out)
     return out
 
 
@@ -236,33 +295,55 @@ def run_system(n, evs, spec, fnote, rng, sr):
 def params(rng) -> dict:
     p = {
         "kick": dict(g_idle=0.3, g_pk=3.5, g_end=1.6, g_end_max=2.5, tau_g=0.05, drop=2.2, tau_drop=0.045, drive=3.0,
-                     a_sus=0.15, tau_a=0.2, inj_mouth=1.5, pulse=0.004, inj_pulse=1.2, noise=2.0, noise_tau=1.0,
-                     r2=2.76, r3=5.4, q=(10.0, 2.5, 2.0), mix=(0.8, 1.0, 0.9), cross=0.35, delay=37.0, mod=0.5, fold=True,
-                     wob=0.4, fwob=0.09, awob=0.7),
-        "snare": dict(g_idle=0.3, g_pk=4.5, g_end=1.2, g_end_max=2.0, tau_g=0.20, drop=0.15, tau_drop=0.03, drive=2.5,
-                      a_sus=0.15, tau_a=0.15, inj_mouth=2.0, pulse=0.0, inj_pulse=0.0, noise=1.0, noise_tau=0.05,
-                      r2=1.51, r3=2.37, q=(5.0, 3.0, 2.0), mix=(0.8, 0.8, 0.6), cross=0.4, delay=57.0, mod=0.9, fold=True,
-                      wob=0.3, fwob=0.08, awob=0.6),
+                     a_sus=0.05, tau_a=0.12, inj_mouth=1.5, pulse=0.004, inj_pulse=1.2, noise=2.0, noise_tau=1.0,
+                     r2=7.6, r3=14.4, q=(10.0, 2.5, 2.0), mix=(1.5, 0.8, 0.6), cross=0.35, delay=37.0, mod=0.5, fold=True,
+                     wob=0.4, fwob=0.15, awob=0.7),
+        "snare": dict(g_idle=0.3, g_pk=4.5, g_end=2.0, g_end_max=2.8, tau_g=0.20, drop=0.15, tau_drop=0.03, drive=5.0,
+                      a_sus=0.06, tau_a=0.18, inj_mouth=2.0, pulse=0.0, inj_pulse=0.0, noise=1.0, noise_tau=0.05,
+                      r2=10.2, r3=16.2, q=(3.0, 2.5, 2.0), mix=(0.8, 0.8, 0.6), cross=0.4, delay=57.0, mod=0.9, fold=True,
+                      wob=0.3, fwob=0.4, awob=0.6),
         "hat": dict(g_idle=0.3, g_pk=5.0, g_end=0.9, g_end_max=1.4, tau_g=0.012, drop=0.0, tau_drop=0.01, drive=3.0,
                     a_sus=0.5, tau_a=0.012, inj_mouth=3.0, pulse=0.0, inj_pulse=0.0, noise=0.4, noise_tau=0.004,
                     r2=1.505, r3=2.13, q=(8.0, 5.0, 4.0), mix=(0.9, 0.7, 0.6), cross=0.3, delay=9.0, mod=0.2, fold=True,
                     wob=0.2, fwob=0.03, awob=0.0),
-        "steps": 2, "ghost_from": 4, "tail": 6, "oct": 0, "kick_top": 45, "seed": 0,
+        "mode": "half", "steps": 2, "ghost_from": 4, "tail": 6, "oct": 0, "kick_top": 45, "seed": 0,
     }
+    for k, kw in dict(kick=dict(fm=2.0, fm_tau=0.25, fm_end=0.5, cwalk=1.5, rwalk=0.5, noise_sus=0.3, d1r=1.618, xf=0.6, dcr=0.995, ring=0, fjit=0.04, vexp=2.0),
+                      snare=dict(fm=2.2, fm_tau=0.6, fm_end=1.0, cwalk=2.0, rwalk=0.7, noise_sus=0.3, d1r=1.47, xf=2.0, dcr=0.99, ring=0, fjit=0.3, vexp=1.6),
+                      hat=dict(fm=0.3, fm_tau=0.02, fm_end=0.2, cwalk=0.5, rwalk=0.1, noise_sus=0.0, d1r=1.7, xf=0.5, dcr=0.96, ring=0, fjit=0.0, vexp=2.0)).items():
+        p[k].update(kw)
     p["ghost"] = dict(p["snare"])
-    p["ghost"].update(g_pk=3.5, tau_g=0.08, r2=1.34, r3=2.0, delay=33.0, mod=0.5, q=(11.0, 7.0, 5.0))
-    if rng is not None:  # roll 2: same idea, different circuit
+    p["ghost"].update(g_pk=3.5, tau_g=0.08, r2=9.3, r3=13.5, delay=33.0, mod=0.5, q=(11.0, 7.0, 5.0))
+    if rng is not None:  # any reroll: a different relationship to the performance and a different circuit
         p["seed"] = int(rng.integers(1, 1 << 30))
-        p["steps"] = int(rng.integers(1, 4))
-        p["tail"] = int(rng.integers(5, 8))
         p["ghost_from"] = int(rng.integers(3, 5))
-        p["kick"].update(delay=float(rng.uniform(8, 30)), cross=float(rng.uniform(0.15, 0.45)), r2=float(rng.uniform(2.2, 3.3)),
-                         r3=float(rng.uniform(4.6, 6.2)), drop=float(rng.uniform(1.6, 3.0)), drive=float(rng.uniform(2.2, 3.6)))
-        p["snare"].update(delay=float(rng.uniform(30, 110)), mod=float(rng.uniform(0.2, 0.6)), r2=float(rng.uniform(1.3, 1.9)),
-                          r3=float(rng.uniform(2.1, 3.1)), drive=float(rng.uniform(2.6, 4.2)), tau_g=float(rng.uniform(0.15, 0.3)))
-        p["ghost"].update(delay=float(rng.uniform(15, 60)), mod=float(rng.uniform(0.3, 0.7)))
-        p["hat"].update(delay=float(rng.uniform(5, 16)), r2=float(rng.uniform(1.35, 1.8)), r3=float(rng.uniform(1.9, 2.8)),
-                        drive=float(rng.uniform(2.4, 3.8)))
+        U = lambda lo, hi: float(rng.uniform(lo, hi))  # noqa: E731
+        if int(rng.integers(0, 2)) == 0:
+            # variant B, "as played": both backbeat snares in every bar, the kick on every kick the founder played (beat 3 too).
+            # Reverse-wired ring, tanh instead of folds, short busy delays, ratios nearer a bell.
+            p["mode"] = "asplayed"
+            p["levels"] = dict(kick=2.5, snare=2.2, ghost=1.0, hat=2.8)
+            p["tail"] = int(rng.integers(2, 4))
+            p["steps"] = int(rng.integers(0, 2))
+            p["kick"].update(ring=1, fold=False, rwalk=0.6, noise_sus=0.4, delay=U(10, 24), d1r=U(1.3, 1.9), r2=U(1.9, 2.4), r3=U(3.4, 4.3), drive=U(3.2, 4.2), fm=U(1.0, 1.6),
+                             cross=U(0.1, 0.25), xf=U(0.3, 0.9), tau_g=U(0.03, 0.05), g_pk=U(3.0, 4.0), q=(U(7, 12), 3.0, 2.5))
+            p["snare"].update(ring=1, fold=True, rwalk=0.7, noise_sus=0.45, delay=U(12, 34), d1r=U(1.3, 2.1), r2=U(2.3, 3.1), r3=U(4.2, 6.0), drive=U(4.5, 6.0), fm=U(1.2, 2.0), xf=U(1.6, 2.6),
+                              tau_g=U(0.06, 0.1), g_pk=U(4.5, 6.0), g_end=U(1.8, 2.6), g_end_max=3.0, q=(U(2.5, 4.0), 3.0, 2.5), fm_end=U(0.7, 1.0), dcr=0.985)
+            p["ghost"].update(ring=1, fold=False, delay=U(8, 20))
+            p["hat"].update(ring=1, fold=False, delay=U(4, 9), r2=U(1.9, 2.6), r3=U(2.8, 3.8), drive=U(2.6, 3.8))
+        else:
+            # variant C, "three against four": the snare network fires every 6 sixteenths across the bars, drifting against the
+            # kicks and hats the founder played. Long-delay folds, slow ring, wide filter ratios.
+            p["mode"] = "poly"
+            p["levels"] = dict(kick=2.4, snare=1.5, ghost=1.0, hat=2.6)
+            p["tail"] = int(rng.integers(4, 6))
+            p["steps"] = int(rng.integers(2, 4))
+            p["kick"].update(ring=0, fold=True, delay=U(40, 90), d1r=U(1.2, 1.5), r2=U(1.4, 1.9), r3=U(2.4, 3.3), drive=U(2.4, 3.2), fm=U(1.4, 2.2),
+                             cross=U(0.3, 0.6), xf=U(0.6, 1.2), tau_g=U(0.06, 0.1), q=(U(5, 9), 3.0, 2.0))
+            p["snare"].update(ring=0, fold=True, delay=U(70, 140), d1r=U(1.2, 1.9), r2=U(2.9, 3.8), r3=U(5.4, 7.6), drive=U(4.5, 6.5), fm=U(1.4, 2.4), xf=U(1.6, 2.6), g_end=U(1.9, 2.6), g_end_max=3.0,
+                              tau_g=U(0.12, 0.2), g_pk=U(4.0, 5.5), q=(U(4, 7), 2.5, 2.0), fm_end=U(0.5, 0.9), noise_sus=U(0.2, 0.5))
+            p["ghost"].update(ring=0, delay=U(40, 90), r2=U(2.3, 3.0))
+            p["hat"].update(ring=0, delay=U(12, 26), r2=U(2.1, 2.9), r3=U(3.3, 4.6), drive=U(2.0, 3.0))
     return p
 
 
@@ -345,7 +426,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     kev = []
     kslots = set()
     for h in kicks:
-        if h.slot % 16 == 8:
+        if h.slot % 16 == 8 and p["mode"] == "half":
             continue
         nt = note_at(h.slot)
         end_slot = nt["s1"] if nt else h.slot + 3
@@ -355,21 +436,40 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         if all(abs(nt["s0"] - s) > 1 for s in kslots):
             kev.append(Ev(T(grid(nt["s0"])), T(grid(nt["s1"])), 0.45 * (0.5 + nt["vel"]), nt["brt"], 0.0, esc(nt["s0"]), None, "kick"))
 
-    # --- snare network: one backbeat per bar on beat 3, carved on the grid; ghosts on their own network
+    # --- snare network. half: one backbeat per bar on beat 3. asplayed: both backbeats, a short burst each.
+    # poly: one burst every 6 sixteenths across the 8 bars. Ghosts are on their own network.
     sev, gev = [], []
-    for bar in range(8):
-        bb = [h for h in snares if bar_of(h) == bar and h.slot % 16 in (4, 12)]
-        if not bb:
-            continue
-        top = max(bb, key=lambda h: h.vel)
-        slot = bar * 16 + 8
-        dev = 0.5 * (top.sample - grid(top.slot))
-        tail = p["tail"] + int(round(2 * ESC[bar])) - (1 if bar in (1, 3) else 0) + (1 if bar == 7 else 0)
-        vel = min(1.0, 0.55 * top.vel + 0.45 * float(np.mean([h.vel for h in bb])) + 0.1)
-        sev.append(Ev(T(grid(slot) + dev), T(grid(slot + tail)), vel, top.bright, 0.0, ESC[bar], mouth_of(top), "snare"))
+    if p["mode"] == "asplayed":
+        for h in snares:
+            if h.slot % 16 not in (4, 12):
+                continue
+            tail = p["tail"] + int(round(2 * ESC[bar_of(h)]))
+            sev.append(Ev(T(h.sample), T(grid(h.slot + tail)), h.vel, h.bright, 0.0, esc(h.slot), mouth_of(h), "snare"))
+    elif p["mode"] == "poly":
+        sn_sorted = sorted(snares, key=lambda h: h.sample)
+        for slot in range(2, 128, 6):
+            near = min(sn_sorted, key=lambda h: abs(h.slot - slot))
+            tail = p["tail"] + int(round(2 * esc(slot)))
+            sev.append(Ev(T(grid(slot)), T(grid(slot + tail)), min(1.0, 0.45 + 0.55 * near.vel), near.bright, 0.0, esc(slot), mouth_of(near), "snare"))
+    else:
+        for bar in range(8):
+            bb = [h for h in snares if bar_of(h) == bar and h.slot % 16 in (4, 12)]
+            if not bb:
+                continue
+            top = max(bb, key=lambda h: h.vel)
+            slot = bar * 16 + 8
+            dev = 0.5 * (top.sample - grid(top.slot))
+            tail = p["tail"] + int(round(2 * ESC[bar])) - (1 if bar in (1, 3) else 0) + (1 if bar == 7 else 0)
+            vel = min(1.0, 0.55 * top.vel + 0.45 * float(np.mean([h.vel for h in bb])) + 0.1)
+            sev.append(Ev(T(grid(slot) + dev), T(grid(slot + tail)), vel, top.bright, 0.0, ESC[bar], mouth_of(top), "snare"))
     for h in snares:
         r = h.slot % 16
-        if r in (4, 12, 8) or h.slot in kslots:
+        if r == 8 or h.slot in kslots:
+            continue
+        if r in (4, 12) and p["mode"] == "asplayed":
+            continue
+        if r in (4, 12):  # the founder's own backbeat hits: only a quick flicker, so the half-time stays half-time but their weight is heard
+            gev.append(Ev(T(h.sample), T(grid(h.slot + 1)), 0.6 * h.vel, h.bright, 0.0, esc(h.slot), mouth_of(h), "ghost"))
             continue
         if r in (7, 9, 10) and bar_of(h) < p["ghost_from"]:
             continue
@@ -407,16 +507,16 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
 
     if "_stems" in p:  # debugging hook: the four networks apart
         p["_stems"].update(kick=ko, snare=so, ghost=go, hat=ho)
-    mix = lvl(ko, 0.5 * LEVELS["kick"]) + lvl(so, 0.5 * LEVELS["snare"]) + lvl(go, 0.5 * LEVELS["ghost"]) + lvl(ho, 0.5 * LEVELS["hat"])
+    lv = {**LEVELS, **p.get("levels", {})}
+    mix = lvl(ko, 0.5 * lv["kick"]) + lvl(so, 0.5 * lv["snare"]) + lvl(go, 0.5 * lv["ghost"]) + lvl(ho, 0.5 * lv["hat"])
     # the escalation, audible in level as well as density: a slow gain that rises with the bars (a ramp on the sum, not an effect)
     bar_x = np.arange(9) * 16 * six * OVER
-    ramp = 1.0 + 0.3 * np.interp(np.arange(len(mix)), bar_x, np.array(ESC + (ESC[-1],)))
+    ramp = 1.0 + 0.7 * np.interp(np.arange(len(mix)), bar_x, np.array(ESC + (ESC[-1],)))
     y = signal.resample_poly(mix * ramp, 1, OVER)
     # remove DC only: a one-pole high-pass at 20 Hz
     y = signal.lfilter([1, -1], [1, -(1 - 2 * math.pi * 20 / loop.sr)], y)
-    # safety only: a soft knee above 0.8 instead of a hard clip, so peaks round off rather than flatten
-    a_ = np.abs(y)
-    y = np.where(a_ > 0.8, np.sign(y) * (0.8 + 0.4 * np.tanh((a_ - 0.8) / 0.4)), y)
+    # one static gain so the loop peaks at 0.95: no knee or limiter on the sum (the mix used to sit 8% of the time in a soft knee)
+    y = y * (0.95 / (np.abs(y).max() + 1e-9))
     return y
 
 
@@ -430,7 +530,7 @@ def _fallback(h, p, rng, sr):
 
 PALETTE = sketch.Palette(
     name="chaos",
-    blurb="Half-time drums that burst out of feedback, squeal and collapse, with the low end settling on your hummed notes and heat building toward bar 8.",
+    blurb="Feedback that never settles: bursts squeal, tear and collapse, low end resting on your hum. Roll 1 is half-time; roll 2 as you played it.",
     hits={"kick": _fallback, "snare": _fallback, "hat": _fallback},
     phrase=phrase,
     params=params,
