@@ -287,6 +287,9 @@ class Score:
         self.bs = np.array([b.start for b in loop.bass])
         self.bm = np.array([b.midi for b in loop.bass])
         self.six = loop.sixteenth
+        self.bars = max(2, int(round(loop.n / (16 * self.six * self.sr))))  # 4, 6 or 8; what round 3 calls "bars 5-8" is the second half
+        self.half = self.bars // 2
+        self.mask_from = int(round(p["mask_from"] * self.bars / 8))
         self.hits = self.shape(sorted(loop.hits, key=lambda h: h.sample))
         self.sn_idx = {h.sample: i for i, h in enumerate(x for x in self.hits if x.role == "snare")}
 
@@ -297,7 +300,7 @@ class Score:
         out = []
         for h in hits:
             s = h.slot % 16
-            if h.slot == 64:
+            if h.slot == self.half * 16:
                 out.append(h)
             elif h.role == "snare":
                 if s == 12:
@@ -335,7 +338,7 @@ class Score:
 
     def snare_degree(self, h) -> int:
         """One degree per snare, shared by the snare's own tone and any roll that crosses into it (they must agree)."""
-        if self.bar(h.sample) >= 4:
+        if self.bar(h.sample) >= self.half:
             return self.p["sn_walk"][self.sn_idx.get(h.sample, 0) % len(self.p["sn_walk"])]
         return self.p["sn_deg"][0] if (h.slot % 16) == 4 else self.p["sn_deg"][1]
 
@@ -348,13 +351,13 @@ class Score:
             gap = (b.sample - a.sample) / self.sr
             if gap < 0.2 or gap > 0.8:
                 continue
-            late = self.bar(b.sample) >= 4
+            late = self.bar(b.sample) >= self.half
             r = self.rng("roll", b.sample)
             pr = (p["roll_b"] if late else p["roll_a"]) * (0.6 if b.role == "hat" else 1.0)
             go = r.random() < pr
             cross = late and b.role in ("snare", "kick") and r.random() < p["cross_b"]
-            if b.slot == 64:
-                go, cross = True, True  # the riser into bar 5
+            if b.slot == self.half * 16:
+                go, cross = True, True  # the riser into the second half
             if go:
                 out[b.sample] = (a, cross)
         return out
@@ -454,7 +457,7 @@ def low_voice(bag: Bag, sc: Score) -> None:
         amp = env * tail * float(vel_gain(e["vel"]))
         k = np.arange(len(idx))
         amp = amp * np.where(k % 2 == 0, 1.0, 0.82)  # a faint sub-harmonic ghost: every other pulse a little softer
-        if sc.bar(s) >= p["mask_from"] and sc.rng("mask", s).random() < p["mask_prob"]:
+        if sc.bar(s) >= sc.mask_from and sc.rng("mask", s).random() < p["mask_prob"]:
             pat = p["masks"][int(sc.rng("maskpat", s).integers(0, len(p["masks"])))]
             step = (tt / (p["mask_div"] * sc.six)).astype(int) % len(pat)
             amp = amp * np.array(pat)[step]
@@ -605,7 +608,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     hat_voice(bag, sc)
     roll_voice(bag, sc, rolls)
     ghost_voice(bag, sc)
-    n = loop.n + sr  # a second of tail; wrap folds it onto the start
+    n = loop.n + sr  # a second of tail, returned past loop.n for the harness to ring into the next section
     st = bag.render(n, sr)
     out = np.zeros(n)
     for i in range(N_ST):
@@ -614,6 +617,441 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         x = np.tanh((p["drive_low"] if i == LOW else DRIVE[i]) * 0.45 * x / ref)
         out += STREAM_GAIN[i] * (p["low_gain"] if i == LOW else p["sn_gain"] if i == SNARE else 1.0) * x
     return out / (np.abs(out).max() + 1e-9) * 0.9
+
+
+# ------------------------------------------------------------------ the abstract sections
+#
+# Hum, whistle and noise sections are the same pulsar world with the beat taken out. The founder's notes
+# and level steer trains: a lead whose rate is the sung pitch (synthesised; the founder's audio is not
+# played or used as an exciter here, only the notes, contour and level), which falls through the 20 Hz boundary into slow ticks at
+# phrase ends and climbs back into pitch before the next note; a sub-octave train under it; a pad of slow
+# trains on the chord the notes imply. Whistle adds high glints that roll into the whistled notes. Noise
+# is the founder's hits as gated, stochastically masked trains tuned to a chord walk, over a Poisson
+# swarm of pulsarets that thickens and thins with the founder's own level.
+
+FS = 200  # control frames per second, the take's grid
+S_LOW, S_LEAD, S_HIGH, S_PAD = 0, 1, 2, 3
+S_GAIN = (0.8, 1.0, 0.7, 0.24)
+S_DRIVE = (1.5, 1.2, 1.8, 1.0)
+S_LP = (3500.0, 4500.0, 10000.0, 3000.0)  # per-voice tone: each voice's own top end, so no voice carries sparse partials into the 8 kHz range
+TAIL_SEC = 4.0
+
+
+class Sec:
+    """What Score is to a loop: a deterministic rng per tag, the key and the rate, for the shared helpers."""
+
+    def __init__(self, sec, form, p, roll):
+        self.sec, self.form, self.p, self.roll, self.sr = sec, form, p, roll, form.sr
+        self.key = Key(form.key)
+        self.n_tot = sec.n + int(TAIL_SEC * self.sr)
+        self.nf = int(self.n_tot / self.sr * FS) + 2
+
+    def rng(self, tag: str, a: int = 0, b: int = 0):
+        return np.random.default_rng([self.roll, zlib.crc32(tag.encode()), int(a), int(b)])
+
+
+def smooth(x: np.ndarray, tau_up: float, tau_down: float | None = None) -> np.ndarray:
+    """One-pole smoothing on the control grid, with separate rise and fall times (seconds)."""
+    tau_down = tau_up if tau_down is None else tau_down
+    out = np.empty(len(x))
+    y = float(x[0])
+    ku, kd = 1.0 - np.exp(-1.0 / (FS * max(tau_up, 1e-3))), 1.0 - np.exp(-1.0 / (FS * max(tau_down, 1e-3)))
+    for i, v in enumerate(x):
+        y += (ku if v > y else kd) * (v - y)
+        out[i] = y
+    return out
+
+
+def smooth_back(x: np.ndarray, tau_up: float, tau_down: float | None = None) -> np.ndarray:
+    return smooth(x[::-1], tau_up, tau_down)[::-1]
+
+
+def level_curve(sc: Sec) -> np.ndarray:
+    """The founder's level above the floor, 0..1 per frame, smoothed, padded with silence past the section."""
+    lv = np.zeros(sc.nf)
+    x = np.clip(np.asarray(sc.sec.level, float) / 42.0, 0.0, 1.0)[: sc.nf]
+    lv[: len(x)] = x
+    return smooth(lv, 0.10, 0.25)
+
+
+def at_frames(x: np.ndarray, t_samples: np.ndarray, sr: int) -> np.ndarray:
+    return np.interp(t_samples / sr * FS, np.arange(len(x)), x)
+
+
+def phrase_curves(sc: Sec, shift_to: float, fold=(40.0, 80.0), breath=0.22):
+    """Per-frame: lead pitch (fractional MIDI, shifted by whole octaves into the lead's register), activity 0..1 (1 inside a phrase,
+    falling to 0 in gaps, rising again before the next note), the note's brightness, and an accent that blooms at note starts."""
+    sec, sr = sc.sec, sc.sr
+    nf = sc.nf
+    notes = [n for n in sec.notes]
+    pitch = np.full(nf, np.nan)
+    brt = np.zeros(nf)
+    acc = np.zeros(nf)
+    if not notes:
+        return pitch, np.zeros(nf), brt, acc, 0.0
+    med = float(np.median([n.pitch for n in notes]))
+    notes = [n for n in notes if abs(n.pitch - med) <= 13.0 or n.vel > 0.5]
+    shift = 12.0 * np.round((shift_to - med) / 12.0)
+    cont = np.asarray(sec.contour, float)
+    for n in notes:
+        a, b = int(n.start / sr * FS), max(int(n.start / sr * FS) + 1, int(n.end / sr * FS))
+        b = min(b, nf)
+        sung = np.full(b - a, n.pitch)
+        c = cont[a:b] if a < len(cont) else np.full(0, np.nan)
+        c = np.pad(c[: b - a], (0, max(0, b - a - len(c))), constant_values=np.nan)
+        use = np.isfinite(c) & (np.abs(c - n.pitch) < 1.5)
+        sung = np.where(use, c, sung)
+        pitch[a:b] = n.midi + 0.2 * (sung - n.midi) + shift  # 80% on the key-snapped note, 20% the founder's own wobble
+        brt[a:b] = n.brt
+    p = np.clip(pitch, -1, 1e9)
+    for _ in range(2):  # fold stray octaves into the register
+        p = np.where(p > fold[1], p - 12, p)
+        p = np.where(p < fold[0], p + 12, p)
+    pitch = np.where(np.isfinite(pitch), p, np.nan)
+    active = np.isfinite(pitch)
+    idx = np.arange(nf)
+    # close breaths shorter than 0.22 s; longer gaps are phrase ends
+    runs, i = [], 0
+    while i < nf:
+        if not active[i]:
+            j = i
+            while j < nf and not active[j]:
+                j += 1
+            runs.append((i, j))
+            i = j
+        else:
+            i += 1
+    phrase = active.copy()
+    for a, b in runs:
+        if a > 0 and b < nf and (b - a) < breath * FS:
+            phrase[a:b] = True
+    good = np.isfinite(pitch)
+    pf = np.interp(idx, idx[good], pitch[good])  # holds the ends, bridges gaps
+    pf = np.convolve(np.pad(pf, 6, mode="edge"), np.ones(13) / 13.0, "valid")  # ~65 ms portamento: notes slur into each other
+    a_f = smooth(phrase.astype(float), 0.10, 0.16)
+    adv = np.r_[phrase[int(0.12 * FS) :], np.zeros(int(0.12 * FS), bool)]  # rise ahead of the note
+    a_r = smooth(adv.astype(float), 0.05, 0.12)
+    a = np.maximum(a_f, a_r)
+    # accents at note starts that follow a pause
+    for n in notes:
+        s = int(n.start / sr * FS)
+        if s <= 0 or s >= nf:
+            continue
+        before = active[max(0, s - 12) : s]
+        if before.size and before.mean() > 0.5:
+            continue
+        k = np.arange(nf - s)
+        acc[s:] = np.maximum(acc[s:], (0.3 + 0.4 * n.vel) * np.exp(-k / FS / 0.09))
+    return pf, a, brt, acc, shift
+
+
+def lead_voice(bag: Bag, sc: Sec, shift_to: float, kind: str) -> tuple:
+    """The melodic train. Returns the lead's per-frame pitch, activity and the last pulse's time, for the voices that follow it."""
+    p, sr, sec = sc.p, sc.sr, sc.sec
+    pf, act, brt, acc, shift = phrase_curves(sc, shift_to, breath=0.6 if kind == 'whistle' else 0.45)
+    if not sec.notes:
+        return pf, act, brt, shift
+    lv = level_curve(sc)
+    r = sc.rng("lead")
+    slow = 3.5 + 3.0 * r.random()  # where a phrase end comes to rest: pulses a few times a second
+    fpitch = hz(pf)
+    # gaps longer than a second go quiet instead of ticking on
+    quiet = smooth(np.clip(act, 0, 1), 0.2, 0.9)
+    f_s = np.interp(np.arange(sc.n_tot) / sr * FS, np.arange(sc.nf), np.log(fpitch))
+    a_s = np.interp(np.arange(sc.n_tot) / sr * FS, np.arange(sc.nf), act)
+    rate = np.exp(a_s * f_s + (1.0 - a_s) * np.log(slow))
+    idx, tm = pulse_times(rate, sr)
+    if len(idx) == 0:
+        return pf, act, brt, shift
+    tt = tm / sr
+    fa = lambda x: at_frames(x, tm, sr)  # noqa: E731
+    lvp, actp, accp, brp = fa(lv), fa(act), fa(acc), fa(brt)
+    fp = fa(fpitch)
+    gate = 0.12 + 0.88 * actp
+    amp = gate * (0.05 + 0.95 * lvp**(2.2 if kind == 'whistle' else 1.7)) * (1.0 + 0.6 * accp) * fa(quiet) ** 0.5
+    amp = amp * (1.0 - np.exp(-tt / 0.03)) * np.where(tm > sc.n_tot - 0.05 * sr, 0.0, 1.0)
+    h = 1.1 + 2.6 * lvp + 1.5 * brp + 0.8 * accp
+    fm = np.clip(fp * h * (0.55 + 0.45 * actp), 260.0, 2700.0)
+    duty = float(np.clip(p["duty"], 0.55, 1.0))
+    wid = np.clip(duty * (0.8 + 0.5 * np.clip(lvp, 0, 1)) / rate[np.minimum(idx, len(rate) - 1)], 0.0008, 0.03)
+    k = np.arange(len(idx))
+    amp = amp * np.where(k % 2 == 0, 1.0, 0.9)
+    bag.add(S_LEAD, tt, amp, wid, fm, r2=p["r2"], a2=0.4 * p["a2"] / 0.45, r3=0.5, a3=0.35)
+    # the sub train an octave under, the weight of the beat's own low voice
+    rs = np.where(rate * 0.5 >= 30.0, rate * 0.5, rate)
+    idx2, tm2 = pulse_times(rs, sr)
+    if len(idx2):
+        a2s = at_frames(act, tm2, sr)
+        l2 = at_frames(lv, tm2, sr)
+        amp2 = 1.3 * a2s**1.5 * (0.2 + 0.8 * l2) * (1.0 - np.exp(-tm2 / sr / 0.05))
+        rr = rs[np.minimum(idx2, len(rs) - 1)]
+        bag.add(S_LOW, tm2 / sr, amp2, np.clip(1.0 / rr, 0.002, 0.04), np.maximum(rr * 1.25, 60.0) * (1.0 + 1.5 * l2), a2=0.25, r2=2.0)
+    return pf, act, brt, shift
+
+
+def chords_for(sc: Sec, block_s: float, progression=None) -> list:
+    """(t0, t1, [midi...]) per block: the diatonic seventh chord on the section's most-sung pitch class in the block."""
+    sr, sec, key = sc.sr, sc.sec, sc.key
+    scale = sorted(key.scale)
+    blocks = []
+    nb = max(1, int(round(sec.n / sr / block_s)))
+    edges = np.linspace(0, sec.n, nb + 1)
+    for b in range(nb):
+        t0, t1 = edges[b], edges[b + 1]
+        w = np.zeros(12)
+        for n in sec.notes:
+            ov = max(0.0, min(n.end, t1) - max(n.start, t0))
+            if ov > 0:
+                w[n.midi % 12] += ov * (0.3 + n.vel)
+        rel = [(pc - key.root) % 12 for pc in range(12)]
+        for pc in range(12):
+            if rel[pc] not in scale:
+                w[pc] = 0.0
+        if progression is not None:
+            root_pc = (key.root + progression[b % len(progression)]) % 12
+        elif w.sum() <= 0:
+            root_pc = key.root
+        else:
+            root_pc = int(np.argmax(w))
+        i = scale.index((root_pc - key.root) % 12)
+        deg = lambda k: (key.root + scale[(i + k) % 7]) % 12  # noqa: E731
+        root = key.into(root_pc, 45, 56)
+        fifth = key.into(deg(4), root + 5, root + 11)
+        third = key.into(deg(2), 57, 68)
+        seventh = key.into(deg(6), 64, 75)
+        blocks.append((t0, t1, [root, fifth, third, seventh]))
+    return blocks
+
+
+def pad_voice(bag: Bag, sc: Sec, blocks: list, gains=(1.0, 0.28, 0.16, 0.1), attack=0.9, release=1.8) -> None:
+    """The harmony: a slow train per chord tone (a tonic drone and its fifth, a third and a seventh above), each a pulsaret tone with its own wandering formant."""
+    p, sr = sc.p, sc.sr
+    lv = smooth(level_curve(sc), 0.6, 0.6)
+    tones = {}
+    for t0, t1, ms in blocks:
+        for j, m in enumerate(ms):
+            tones.setdefault((j, m), []).append((t0 / sr, t1 / sr))
+    for (j, m), spans in sorted(tones.items()):
+        mask = np.zeros(sc.nf)
+        for a, b in spans:
+            mask[int(a * FS) : int(b * FS)] = 1.0
+        mask[-1] = 0.0
+        env = smooth(mask, attack, release)
+        r = sc.rng("pad", m, j)
+        f0 = float(hz(m))
+        ph = r.random() * 6.283
+        lfo = r.uniform(0.07, 0.17)
+        n = sc.n_tot
+        tsec = np.arange(n) / sr
+        det = 1.0 + 0.0025 * np.sin(6.283 * lfo * tsec + ph)
+        rate = f0 * det
+        idx, tm = pulse_times(rate, sr)
+        if not len(idx):
+            continue
+        tt = tm / sr
+        e = at_frames(env, tm, sr)
+        if e.max() < 1e-3:
+            continue
+        lvp = at_frames(lv, tm, sr)
+        h = (2.2 + 4.0 * lvp) * (1.0 + 0.3 * np.sin(6.283 * (lfo * 0.7) * tt + 2.0 * ph)) * (1.2 if j >= 2 else 1.0)
+        fm = np.clip(f0 * h, 160.0, 1800.0)
+        wid = np.clip(0.95 / rate[np.minimum(idx, n - 1)], 0.001, 0.03)
+        amp = gains[j] * e * (0.2 + 0.8 * lvp**1.3) * np.where(tm > n - 0.05 * sr, 0.0, 1.0)
+        bag.add(S_PAD, tt, amp, wid, fm, r2=p["r2"] * (1.0 + 0.02 * j), a2=0.3, r3=0.5, a3=0.4 + 0.1 * (j == 0), ph=ph)
+
+
+def thud_hits(bag: Bag, sc: Sec, blocks: list, hits=None) -> None:
+    """The few hits the founder made: a kick as the beat's rate drop onto the chord root, with the mouth's own click, a snare or hat as a tuned ping."""
+    p, sr = sc.p, sc.sr
+    for h in sorted(hits if hits is not None else sc.sec.hits, key=lambda x: x.sample):
+        t0 = h.sample / sr
+        chord = next((c for c in blocks if c[0] <= h.sample < c[1]), blocks[-1])[2]
+        v = float(vel_gain(h.vel))
+        tb = mouth_table(bag, h, sr, 1500.0 if h.role == "kick" else 2200.0, 4.0)
+        if h.role == "kick":
+            fb = float(hz(chord[0] + 12))
+            lo = max(fb * 0.5, 36.0)
+            n = int(0.45 * sr)
+            t = np.arange(n) / sr
+            rate = lo + lo * 2.2 * np.exp(-t / 0.022)
+            lift = 1.0 - np.exp(-np.maximum(t - 0.03, 0.0) / 0.06)
+            rate = rate * (1 - lift) + fb * lift
+            idx, tm = pulse_times(rate, sr)
+            tt = t[idx]
+            amp = (1.0 - np.exp(-tt / 0.0016)) * (0.1 + 0.9 * np.exp(-tt / 0.12)) * np.minimum(1.0, (0.45 - tt) / 0.05) * v * 1.3
+            fm = np.clip(0.9 * rate[idx] + 700.0 * (0.4 + 1.4 * np.exp(-tt / 0.03)), 90, 3000)
+            bag.add(S_LOW, t0 + tm / sr, amp, np.clip(0.8 / rate[idx], 0.0008, 0.03), fm, r2=p["r2"], a2=p["a2"], a3=p["a3"])
+            bag.add(S_HIGH, [t0], 0.8 * v, 0.0016, 1100.0 + 3400.0 * h.bright, a2=0.5, tab=tb, tg=0.8, tr=1.6)
+        else:
+            f = float(hz(key_into(sc.key, chord[1] + 12, 60, 84))) if h.role == "snare" else float(hz(key_into(sc.key, chord[2] + 12, 72, 90)))
+            tau, rate = accel_times(0.09, 18.0, f)
+            tau, rate = tau[:-1], rate[:-1]
+            u = tau / 0.09
+            bag.add(S_HIGH, t0 + tau, v * (0.25 + 0.6 * u**1.3), np.clip(0.0035 * (1 - u) + 0.6 / rate * u, 0.0012, 0.02),
+                    (2300.0 + 1200.0 * h.bright) * (1 - u**0.8) + np.minimum(rate * 2.5, 2600.0) * u**0.8, a2=0.5, tab=tb, tg=0.5 * (1 - u), tr=1.3)
+            L = 0.3
+            rt = np.full(int(L * sr), f)
+            idx, tm = pulse_times(rt, sr)
+            tt = idx / sr
+            bag.add(S_HIGH, t0 + 0.09 + tm / sr, 0.8 * v * np.exp(-tt / 0.1) * np.minimum(1.0, (L - tt) / 0.02),
+                    np.clip(0.8 / f, 0.0006, 0.02), np.minimum(f * 3.0, 3800.0), a2=0.4, r2=1.5)
+
+
+def key_into(key: Key, m: float, lo: int, hi: int) -> int:
+    return key.into(m, lo, hi)
+
+
+def glints(bag: Bag, sc: Sec, pf, shift) -> None:
+    """Whistle: a short accelerating roll of high, narrow pulsarets into each whistled note that starts after a pause or is long."""
+    sr, sec = sc.sr, sc.sec
+    last = -1.0
+    for n in sorted(sec.notes, key=lambda x: x.start):
+        t0 = n.start / sr
+        if t0 - last < 0.55 or (n.end - n.start) / sr < 0.2:
+            continue
+        last = t0
+        r = sc.rng("glint", n.start)
+        f = float(hz(n.midi))  # the whistled pitch itself
+        cnt = 3 + int(r.integers(0, 3))
+        gaps = np.geomspace(0.022, 0.006, cnt)
+        t = t0 - gaps.sum() + np.concatenate([[0.0], np.cumsum(gaps[:-1])])
+        t = np.maximum(t, 0.0)
+        u = np.linspace(0, 1, cnt)
+        fm = np.clip(f * (4.0 + 1.5 * r.random()), 2500.0, 4300.0) * (0.85 + 0.2 * u)
+        bag.add(S_HIGH, t, n.vel * (0.25 + 0.7 * u) * 1.8, 0.0006 + 0.0008 * (1 - u), fm, a2=0.3, r2=1.5, skew=0.55)
+        # and a bell on the note itself: a ringing pulsaret train at half the whistled pitch's rate (an octave below), formant at twice it
+        L = min(1.6, (n.end - n.start) / sr + 0.5)
+        rt = np.full(int(L * sr), min(f * 0.5, 600.0))
+        idx, tm = pulse_times(rt, sr)
+        tt = idx / sr
+        bag.add(S_HIGH, t0 + tm / sr, 0.7 * n.vel * np.exp(-tt / (L / 3.0)) * np.minimum(1.0, (L - tt) / 0.05), 0.8 / rt[0], min(f * 2.0, 2400.0), a2=0.25, r2=2.41)
+
+
+def finish(bag: Bag, sc: Sec, gain=S_GAIN, fade_in: float = 0.03) -> np.ndarray:
+    st = bag.render(sc.n_tot, sc.sr)
+    out = np.zeros(sc.n_tot)
+    for i in range(N_ST):
+        x = filt(st[i], "hp", 28.0, 0.7, sc.sr)
+        a = np.abs(x)
+        ref = np.percentile(a[a > 1e-6], 99.0) if np.any(a > 1e-6) else 1.0
+        y = np.tanh(S_DRIVE[i] * 0.45 * x / ref)
+        out += gain[i] * filt(filt(y, 'lp', S_LP[i], 0.7, sc.sr), 'lp', S_LP[i], 0.7, sc.sr)
+    t = (np.arange(sc.n_tot) - sc.sec.n) / sc.sr  # the section hands over: a swell down to about -10 dB by its end, then a ring that dies away
+    out *= np.where(t < -1.5, 1.0, np.where(t < 0, 0.32 + 0.68 * np.cos(0.5 * np.pi * (t + 1.5) / 1.5) ** 2, 0.32 * np.exp(-t / 1.1)))
+    k = int(fade_in * sc.sr)
+    out[:k] *= np.sin(np.linspace(0, np.pi / 2, k)) ** 2
+    return out / (np.abs(out).max() + 1e-9) * 0.9
+
+
+def hum_section(sc: Sec, kind: str) -> np.ndarray:
+    bag = Bag()
+    bar_s = 16 * sc.form.sixteenth
+    shift_to = 60.0 if kind == "hum" else 62.0
+    pf, act, brt, shift = lead_voice(bag, sc, shift_to, kind)
+    blocks = chords_for(sc, bar_s * (2 if sc.sec.bars >= 6 else 1))
+    blocks = [(a, b, ms) for a, b, ms in blocks]
+    pad_voice(bag, sc, blocks, attack=1.0, release=2.0)
+    thud_hits(bag, sc, blocks)
+    if kind == "whistle":
+        glints(bag, sc, pf, shift)
+    return finish(bag, sc)
+
+
+def noise_section(sc: Sec) -> np.ndarray:
+    p, sr, sec, key = sc.p, sc.sr, sc.sec, sc.key
+    bag = Bag()
+    r = sc.rng("noise")
+    bar_s = 16 * sc.form.sixteenth
+    prog = (0, 8, 3, 10)  # i VI III VII: the walk the noise is tuned to
+    blocks = chords_for(sc, bar_s, progression=prog)
+    lv = level_curve(sc)
+    lv = lv**1.5  # more contrast: the founder's loud runs are the gestures, the lulls are almost still
+    # band-limited noise bursts for the trains to carry
+    tabs = []
+    for g in range(NG):
+        x = sc.rng("ntab", g).standard_normal(NL)
+        x = filt(filt(x, "hp", 600.0, 0.7, sr), "lp", 6500.0, 0.7, sr)
+        x = x / (np.abs(x).max() + 1e-9) * np.hanning(2 * NL)[NL:] ** 0.5
+        tabs.append(bag.table(950000 + g, x))
+    hits = sorted(sec.hits, key=lambda h: h.sample)
+    ts = np.array([h.sample for h in hits])
+    for i, h in enumerate(hits):
+        t0 = h.sample / sr
+        nxt = (ts[i + 1] - h.sample) / sr if i + 1 < len(hits) else 0.3
+        hr = sc.rng("burst", h.sample)
+        blk = next((c for c in blocks if c[0] <= h.sample < c[1]), blocks[-1])[2]
+        degree = int(np.clip(h.bright * 9.0 + hr.integers(-1, 2), 0, 11))
+        m = key.into(key.step(blk[0] + 12, degree), 45, 83)
+        f = float(hz(m))
+        d = float(np.clip(1.6 * nxt, 0.05, 0.22))
+        v = float(vel_gain(h.vel))
+        r0, r1 = f * hr.uniform(0.6, 0.95), f * hr.uniform(1.0, 1.5)
+        tau, rate = accel_times(d, r0, r1)
+        u = tau / d
+        keep = hr.random(len(tau)) < (0.45 + 0.5 * h.vel)  # the stochastic mask: pulses dropped at random
+        keep[0] = True
+        tau, rate, u = tau[keep], rate[keep], u[keep]
+        if h.role == "kick":
+            tb = mouth_table(bag, h, sr, 1200.0, 5.0)
+        else:
+            tb = mouth_table(bag, h, sr, 2000.0, 6.0)
+        amp = v * (0.15 + 0.85 * lv[min(int(t0 * FS), sc.nf - 1)]) * np.exp(-u * 1.3) * 1.3
+        fm = np.clip(450.0 + 1900.0 * h.bright + 0.8 * rate, 400.0, 3200.0) * (1.0 + 0.25 * u)
+        wid = np.clip(0.9 * (0.7 + 0.6 * h.bright) / rate, 0.0007, 0.02)
+        g = (np.arange(len(tau)) + i) % NG
+        for q in range(NG):
+            s = g == q
+            if s.any():
+                bag.add(S_LEAD, t0 + tau[s], amp[s], wid[s], fm[s], r2=p["r2"], a2=0.45, a3=0.35, tab=tabs[q], tg=0.7, tr=1.2)
+        # the low tooth under a burst on a kick, or on every few snares: the beat's own thud, the rate falling to the chord root
+        if h.role == "kick" or (h.role == "snare" and hr.random() < 0.18 and h.vel > 0.45):
+            thud_hits(bag, sc, blocks, [h]) if h.role == "kick" else None
+            fb = float(hz(blk[0]))
+            rs = np.linspace(fb * 3.0, fb, 48) * 1.0
+            ta = t0 + np.cumsum(1.0 / rs)
+            bag.add(S_LOW, ta, 0.9 * v * np.exp(-np.arange(48) / 14.0), 0.9 / rs, np.minimum(rs * 3.0, 1800.0), a2=0.35, r2=2.0)
+    # the swarm: Poisson pulsarets on noise, its density the founder's own level, its formant swept by where their hits are bright
+    bright_t = np.zeros(sc.nf)
+    for h in hits:
+        k = min(int(h.sample / sr * FS), sc.nf - 1)
+        bright_t[k] = h.bright
+    last = 0.6
+    for k in range(sc.nf):
+        last = h_b if (h_b := bright_t[k]) > 0 else last
+        bright_t[k] = last
+    bright_t = smooth(bright_t, 0.12, 0.12)
+    dens = 25.0 + 600.0 * lv  # pulsarets a second
+    t = 0.0
+    ts_, am_, fm_, wd_, tg_ = [], [], [], [], []
+    rr = sc.rng("swarm")
+    tmax = sc.n_tot / sr
+    while t < tmax:
+        k = min(int(t * FS), sc.nf - 1)
+        t += rr.exponential(1.0 / dens[k])
+        if t >= tmax:
+            break
+        if rr.random() < 0.35 * (1 - lv[k]):  # masked
+            continue
+        ts_.append(t)
+        am_.append(0.35 * (0.3 + 0.7 * lv[k]) * rr.uniform(0.4, 1.0))
+        fm_.append(float(np.clip(700.0 * np.exp(rr.uniform(0, 1.9) + 1.3 * bright_t[k]), 500.0, 3800.0)))
+        wd_.append(rr.uniform(0.0006, 0.0022))
+    ts_ = np.array(ts_)
+    if len(ts_):
+        gq = np.arange(len(ts_)) % NG
+        for q in range(NG):
+            s = gq == q
+            if s.any():
+                bag.add(S_HIGH, ts_[s], np.array(am_)[s], np.array(wd_)[s], np.array(fm_)[s], a2=0.3, r2=1.6, tab=tabs[q], tg=0.9, tr=1.0)
+    pad_voice(bag, sc, blocks, gains=(1.0, 0.6, 0.4, 0.2), attack=0.7, release=2.0)
+    return finish(bag, sc, gain=(0.9, 1.0, 0.3, 0.4))
+
+
+def render_section(sec, form, p: dict, roll: int) -> np.ndarray:
+    sc = Sec(sec, form, p, roll)
+    if sec.kind == "noise":
+        return noise_section(sc)
+    return hum_section(sc, sec.kind)
 
 
 PALETTE = sketch.Palette(
@@ -625,3 +1063,4 @@ PALETTE = sketch.Palette(
     levels={"kick": 1.0, "snare": 1.0, "hat": 1.0, "phrase": 1.0},
 )
 PALETTE.render_loop = render_loop
+PALETTE.render_section = render_section

@@ -39,7 +39,11 @@ How (all lens-like decisions; evidence is untouched):
 - **Beat sections** get their own pattern: beat tracking and the 2-bar
   window score of `loop.py`, run inside that section, with its own
   snare/hat split by backbeat, its best window as the pattern and the next
-  best as the fill (last 2 bars, when there are 4 or more). The whole piece
+  best at least 2 bars away as the fill (last 2 bars, when there are 4 or
+  more). The score here (`groove`) prefers a groove to a flurry: loop.py's
+  sums every on-grid hit, so the densest window won, and on the founder's
+  take that put 27 hits with 20 snares into one pattern. Dense windows
+  still turn up as fills, which makes them builds. The whole piece
   shares one tempo and swing, from the strongest beat section. The bassline
   (the take's most melodic 10 s, in its key) is spread over each beat
   section as in round 2. Each beat section is a `loop.Loop` of its own
@@ -99,6 +103,22 @@ BEAT_WEIGHT = 0.5  # beat sections get bars at this weight per second, abstract 
 MIN_SCALE = 0.75  # abstract material plays at no less than this speed; longer sections are cropped
 TAIL_S = 4.0
 LEVEL_SPREAD_DB = 6.0
+
+# What a piece does with the abstract sections, for the listening page (the palettes' own blurbs describe their loops).
+PIECE_BLURBS = {
+    "breath": "Your hums and whistle become a breathing chord pad that follows your melody, struck by a few deep thumps "
+              "or chimes on long notes. The noise section churns and collapses.",
+    "formula": "Your hums and whistle turn into crunchy, buzzing melodies over a low drone that swells with your breath; "
+               "the noise section then runs wild and winds down to a stop.",
+    "pulsar": "In the hum and whistle parts your voice becomes a buzzing pulse-tone that slows into soft ticks between "
+              "phrases, over a slow chord pad; the noise part is a tuned, flickering swarm.",
+    "prepared": "Hummed notes are bowed on prepared piano strings with chords swelling underneath, the whistle becomes "
+                "chiming coins and bolts, and the noise rattles screws and coins over a buzzing string bed.",
+    "chaos": "Hums and the whistle become slowly swelling chord drones that follow your melody; the noise passage becomes "
+             "one crackling gesture that settles into a ringing open fifth.",
+    "mix": "Each kind of section from the idea that suited it: beats from formula and pulsar in turn, hums as the breath "
+           "pad, the whistle as prepared-piano coins, the noise as chaos settling into an open fifth.",
+}
 
 
 @dataclass
@@ -289,6 +309,16 @@ def beat_analysis(fr_n: int, hits: list[dict], s: int, e: int):
     return sc, b, grid, rh, bpm, scored
 
 
+def groove(pattern: list[dict], score: float) -> float:
+    """loop.window_score, made to prefer a groove over a flurry: hits past 18 in the 2 bars count against it,
+    and up to 2 downbeat kicks and 4 backbeat snares count for it (a window with fewer than 2 kicks loses 3)."""
+    n = len(pattern)
+    downs = sum(q["hit"]["role"] == "kick" and q["slot"] % 16 == 0 for q in pattern)
+    kicks = sum(q["hit"]["role"] == "kick" for q in pattern)
+    backs = sum(q["hit"]["role"] == "snare" and q["slot"] % 8 == 4 for q in pattern)
+    return score - 0.6 * max(0, n - 18) + 1.5 * min(downs, 2) + 1.0 * min(backs, 4) + (0.0 if kicks >= 2 else -3.0)
+
+
 def place_pattern(pat: list[dict], fill: list[dict], bars: int, swing: float, six: float, x: np.ndarray, sr: int) -> list:
     out = []
     for bar in range(0, bars, 2):
@@ -388,8 +418,10 @@ def build(wav: Path, out: Path, bars_total: int, binary: Path) -> tuple[Form, di
         if k == "beat":
             _, bb, g, rhs, _, scored = beat_info[len(sections)]
             note = lp.split_snare_hat(rhs, lp.take_pattern(rhs, g, bb), x, sr)
+            gs = [(groove(lp.take_pattern(rhs, g, cc), scv), cc) for scv, cc in scored]
+            bb = max(gs)[1]
             p = lp.take_pattern(rhs, g, bb)
-            fills = [(scv, cc) for scv, cc in scored if abs(cc - bb) >= 8]
+            fills = [(gv, cc) for gv, cc in gs if abs(cc - bb) >= 8]
             f = lp.take_pattern(rhs, g, max(fills)[1]) if fills else p
             lh = place_pattern(p, f, nb, swing, six, x, sr)
             sec.loop = lp.Loop(sr=sr, n=n, bpm=bpm, swing=swing, key=key, hits=lh,
@@ -546,8 +578,10 @@ def main() -> None:
         if not args.bin.exists():
             raise SystemExit(f"{args.bin} not found: run `cargo build --release -p takedown-cli` first")
         form, info = build(args.wav, out, args.bars, args.bin)
-        with (out / "form.pkl").open("wb") as f:
+        tmp = out / "form.pkl.tmp"  # written whole, then renamed: other runs may be reading it
+        with tmp.open("wb") as f:
             pickle.dump((form, info), f)
+        tmp.replace(out / "form.pkl")
     (out / "form.json").write_text(json.dumps(info, indent=1))
     with (out / "piece_loop.pkl").open("wb") as f:
         pickle.dump((piece_loop(form), info), f)
@@ -578,8 +612,8 @@ def main() -> None:
         report.append(line)
         used = "; ".join(f"{k if k != '*' else 'the rest'}: " + ", ".join(f"{p} {r}" for p, r in turns) for k, turns in spec.items())
         blurbs = {pals[p].blurb for turns in spec.values() for p, _ in turns}
-        sources.append(dict(id=name, label=name.capitalize(), palette=name, roll=0, file=f"{name}.wav",
-                            blurb=(" ".join(sorted(blurbs)) if len(blurbs) == 1 else f"Sections: {used}.")))
+        blurb = PIECE_BLURBS.get(name) or (" ".join(sorted(blurbs)) if len(blurbs) == 1 else f"Sections: {used}.")
+        sources.append(dict(id=name, label=name.capitalize(), palette=name, roll=0, file=f"{name}.wav", blurb=blurb))
     (out / "report.txt").write_text("\n".join(report) + "\n")
 
     k = max(1, len(ref) // 1600)

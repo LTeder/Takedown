@@ -271,3 +271,19 @@ Working rules, open to the founder's change:
 - **The sheen audit comes before any port of the prepared voice.**
 - **Verdicts become data** (planned, session 2). Each page writes a `manifest.json`, and verdicts live under `docs/verdicts/`, one JSON per round, with each letter mapping marked recorded or inferred. There is no automatic picker steered by verdicts: with 13 labels it would pull toward what he already likes, against left field.
 - **Thirteen proposals are cut**, each with its reason in §4 of the scope. Among them are live input, a learned timbre mapping, a formant choir and section repair. RAVE's official models are CC non-commercial: a listening reference at most, never shipped.
+
+## 2026-12-12: Round 4's beat patterns are chosen for groove, and five palettes learn abstract sections
+- **Groove, not density.** `loop.window_score` sums every on-grid hit, so the densest two-bar window won. On the 44 to 77 s section that meant 27 hits, 20 of them snares: the "scattered" feel the founder named on M. `form.groove` re-scores each candidate pattern:
+  - minus 0.6 for each hit past 18 in two bars;
+  - plus 1.5 for each downbeat kick, up to 2;
+  - plus 1.0 for each backbeat snare, up to 4;
+  - minus 3 when the pattern has fewer than 2 kicks.
+
+  The fill is the best-scoring window at least 8 beats away. The weights were set by reading the patterns they pick, not tuned against a verdict; that section's pattern now has 16 hits. `loop.py` is unchanged, so round 2 and round 3 renders do not move.
+- **`render_section` in breath, formula, pulsar, prepared and chaos.** Each was written by a Sonnet designer and fixed by a Sonnet reviewer. Each renders hum, whistle and noise sections in the palette's own mechanism:
+  - synthesised, not played back: `Section.fit` is used only as an exciter or control (breath scrambles it to air; the others use notes, contour, level and hit transients);
+  - no bus effects; every tail hands over into the next section.
+
+  `render_loop` now takes any even bar count of 4 or more, keying its "bars 5 to 8" rules to the second half of the loop. At 8 bars it is bit-identical to round 3, checked by re-rendering round 3's loop. The exception is prepared, below.
+- **Prepared's top end is cut.** On round 3's loop, its hats and snares rang sparse inharmonic lines out to 22 kHz, the likeliest source of the "low bitrate-style" note on D. Modes are now capped at 9.5 kHz and lose gain and ring time above 5 kHz, and three low-passes follow the drive. The loop's energy above 8 kHz goes from 10.1% to 0.1%, and its centroid from 2,680 to 571 Hz. That is darker than intended, and the chimes on D were what the founder liked, so a blind A/B of the loop before and after goes with the round. This goes against the scope's "one suspect at a time" for the sheen audit: if the A/B prefers the old loop, the audit takes the suspects apart.
+- **What was sent.** Six pieces (one per idea plus the mix), the reference, and the pair. Each piece is 90 s, so the round is about ten minutes of listening, the upper end of the six-render target.

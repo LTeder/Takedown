@@ -13,7 +13,15 @@ bed's mids bursting plus the chord's upper partials pinged, the hat is a short s
 the take's hiss run through a comb tuned to the chord (and sample-and-held, on purpose
 aliased). Light kicks and snares are quiet ghosts that mostly just pull and open the bed. Roll 1 plays the performance as it was; later rolls play it in half-time or double-time with a different chord shape, colour path, pump and kick. Bars 5-8: the chord grows
 (sevenths, ninths, detuned doubles, higher octaves) and the end of the loop breaks into
-granular stutters of the bed.
+granular stutters of the bed. Loops of any even bar count from 4 work: "bars 5-8" means the second half.
+
+Abstract sections (`render_section`, round 4): the same bank, played as a pad. Hum and whistle: resonators on the
+sung note (and its octave and fifth) and on a diatonic chord that changes about a bar at a time to hold most of what
+was sung, excited by the founder's own breath and voice (scrambled to air) mixed with the take's noise colours. The pad
+breathes with the founder's level in dB. The only rhythm is the palette's own kick (the bed collapsing) or snare
+(the chord's partials pinged) struck on the strongest notes at least a second apart, with the pad ducking into
+each. Noise: the founder's noise through the bank, gated and opened by each of their hits, the chord stepping down the
+key a bar at a time, the whole bank sliding down on each bar and falling away at the end.
 """
 
 from __future__ import annotations
@@ -134,6 +142,9 @@ def synth_bed(logspec: np.ndarray, w: np.ndarray, n: int, rng, jitter: float = 0
     for j in range(NFFT // HOP):
         out += np.roll(fr[:, j * HOP : (j + 1) * HOP], j, axis=0)
     y = out.reshape(-1)
+    if len(y) != n:  # n is not a whole number of hops: stretch the circle (by under a hop) so it still closes
+        m = len(y)
+        y = np.interp(np.arange(n) * (m / n), np.arange(m + 1), np.append(y, y[0]))
     return y / (np.sqrt(np.mean(y**2)) + 1e-12)
 
 
@@ -316,7 +327,8 @@ def params(rng) -> dict:
              pump_div=1, dive=1.2, dive_tau=0.035, kick_q=12.0, kick_drive=2.2, kick_fold=1.0, kick_lp=150.0,
              snare_ring=0.9, snare_noise=1.0, hat_comb_oct=0.0, hat_hold=3, hat_len=1.0, sus=False, thick_bar=4.0,
              stutter=0, bed_level=1.0, glide=0.035, jitter=0.3, late_gain=0.0, late_ramp=0.15, late_drums=0.8,
-             hat_tilt=1.0, snare_shift=0, kick_tail=0.07, snare_len=1.0, snare_open=1.0, dry_open=1.0, top_drop=0)
+             hat_tilt=1.0, snare_shift=0, kick_tail=0.07, snare_len=1.0, snare_open=1.0, dry_open=1.0, top_drop=0,
+             raw=0.0, air_w=1.0, bed_w=0.5, spacing=1.2, dyn=1.0, strike_gain=3.5, voice_gain=2.0, note_min=0.1, vglide=0.02, vsat=0.6, pad_gain=1.6, gate_floor=0.1, noise_sat=1.3, noise_dry=0.05, noise_q=1.6)  # the abstract sections: how much of the founder's own voice excites the pad, strike spacing, dynamics
     if rng is None:
         return d
     u = rng.random()
@@ -351,6 +363,8 @@ def retime(hits, variant: str, loop):
     (plus its own micro-timing, scaled), so the bed's pump stays locked to the drums."""
     grid = Grid(loop)
     half = loop.n // 2
+    S = int(round(loop.n / (16 * loop.sixteenth * loop.sr))) * 16  # slots in the loop
+    last = S - 16  # the last bar plays as performed in half-time
     out = []
 
     def moved(h, new_slot: float, scale: float):
@@ -361,9 +375,9 @@ def retime(hits, variant: str, loop):
 
     if variant == "halftime":
         for h in hits:
-            if h.slot >= 112:
+            if h.slot >= last:
                 out.append(h)
-            elif h.slot < 56:
+            elif h.slot < last // 2:
                 out.append(moved(h, 2.0 * h.slot, 2.0))
     elif variant == "doubletime":
         hat_n = 0
@@ -371,7 +385,7 @@ def retime(hits, variant: str, loop):
             g = moved(h, h.slot / 2.0, 0.5)
             out.append(g)
             c = copy.copy(g)
-            c.sample, c.slot = g.sample + half, g.slot + 64
+            c.sample, c.slot = g.sample + half, g.slot + S // 2
             if h.role == "hat":
                 hat_n += 1
                 if hat_n % 2 == 0:
@@ -418,6 +432,8 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     tonic, scale = parse_key(loop.key)
     six = loop.sixteenth * sr
     bar = 16
+    nbars = max(2, int(round(N / (16 * six))))  # any even bar count; the 8-bar loop is the reference
+    tb = p["thick_bar"] * nbars / 8.0  # where the chord thickens: bar 4 of 8, bar 2 of 4, bar 3 of 6
     hits = retime(sorted(loop.hits, key=lambda h: h.sample), p["variant"], loop)
     col = corpus(loop.take, sr)
     colors = col["colors"]
@@ -436,9 +452,10 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     T = N // HOP
     tt = (np.arange(T) * HOP / sr) / (loop.sixteenth * 4)  # in beats
     bars_f = tt / 4.0
-    base = p["color_base"] + 0.7 * np.sin(TAU * bars_f / p["color_period"] + p["color_phase"]) * p["color_span"] + 1.2 * np.clip((bars_f - 4) / 1.0, 0, 1)
+    half_b = nbars / 2
+    base = p["color_base"] + 0.7 * np.sin(TAU * bars_f / p["color_period"] + p["color_phase"]) * p["color_span"] + 1.2 * np.clip((bars_f - half_b) / 1.0, 0, 1)
     pos = np.clip(base, 0, K - 1.0)
-    pos[bars_f >= 4] = np.clip(pos[bars_f >= 4], 0, K - 1.0)
+    pos[bars_f >= half_b] = np.clip(pos[bars_f >= half_b], 0, K - 1.0)
     w = np.exp(-((pos[:, None] - np.arange(K)[None]) ** 2) / 0.5)
     w /= w.sum(1, keepdims=True)
     bed = synth_bed(colors, w, N, rng, p["jitter"])
@@ -490,7 +507,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     for h in hits:
         role_at.setdefault(h.slot, []).append(h)
     ripple = np.ones(N)
-    for i in range(8 * bar):
+    for i in range(nbars * bar):
         a = grid.slot(i)
         pulse_t = np.arange(grid.slot(i + 1) - a) / sr  # the pulse fills its own (swung) slot: no gaps, no overlaps
         hs = role_at.get(i, [])
@@ -507,7 +524,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         circ(ripple, a, 1 - depth + depth * pu)
     ripple = uniform_filter1d(ripple, int(0.003 * sr), mode="wrap")  # no gain steps at slot edges
     # thickness ramps in at the second half
-    thick = np.clip((np.arange(N) / (six * bar) - p["thick_bar"] + 0.5) / 0.5, 0, 1) ** 1.5
+    thick = np.clip((np.arange(N) / (six * bar) - tb + 0.5) / 0.5, 0, 1) ** 1.5
     # ---------------- the bank
     names = p["voicing"]
     Kr = len(names)
@@ -536,17 +553,18 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
     dry = lp_pump(bed, p["dry_open"] * (260.0 + 2600.0 * np.clip(opn, 0, 1.6) + 900.0 * (1 - ripple) + 150.0 * (1 - duck)), float(sr))
     dry /= np.sqrt(np.mean(dry**2)) + 1e-12
     # the bed swells as it thickens and again into the break, so the second half is never the quieter one
-    late = 1.0 + p["late_gain"] * thick + p["late_ramp"] * np.clip((np.arange(N) / (six * bar) - 6.0) / 1.0, 0, 1)
+    late = 1.0 + p["late_gain"] * thick + p["late_ramp"] * np.clip((np.arange(N) / (six * bar) - (nbars - 2)) / 1.0, 0, 1)
     bedsig = (p["res_mix"] * res + p["dry_mix"] * dry) * duck * ripple * late
 
     # ---------------- stutters: the bed buffer-repeats (granular), inside the voice
     f1 = int(0.002 * sr)
+    e0 = (nbars - 8) * bar  # the stutters sit in the last bars; for loops of other lengths they keep their place from the end
     if p["stutter"] == 1:  # (start slot, slots per repeat, pitch ladder in semitones, one entry per repeat)
-        stut = [(6 * bar + 12, 2.0, [0, 0]), (7 * bar + 4, 2.0, [0, 0]), (7 * bar + 8, 1.0, [0, 0, 0, 0]),
-                (7 * bar + 12, 1.0, [0, 0, 3, 7])]  # every ladder ends by slot 128: nothing is cut at the loop end
+        stut = [(6 * bar + 12 + e0, 2.0, [0, 0]), (7 * bar + 4 + e0, 2.0, [0, 0]), (7 * bar + 8 + e0, 1.0, [0, 0, 0, 0]),
+                (7 * bar + 12 + e0, 1.0, [0, 0, 3, 7])]  # every ladder ends by the last slot: nothing is cut at the loop end
     else:
-        stut = [(5 * bar + 8, 2.0, [0, -5]), (6 * bar + 8, 2.0, [0, 0, 7, 12]), (7 * bar + 4, 2.0, [0, 0]),
-                (7 * bar + 12, 1.0, [0, 0, 0, 0])]
+        stut = [(5 * bar + 8 + e0, 2.0, [0, -5]), (6 * bar + 8 + e0, 2.0, [0, 0, 7, 12]), (7 * bar + 4 + e0, 2.0, [0, 0]),
+                (7 * bar + 12 + e0, 1.0, [0, 0, 0, 0])]
     orig = bedsig.copy()
     for start, win, ladder in stut:
         a = grid.slot(start)
@@ -579,14 +597,14 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
             heavy = v >= 0.55
             r = root_at(s)
             iv = chord_intervals(r % 12, tonic, scale)
-            y = snare_voice(h, r, iv, bed, p, sr, heavy, thick_on=s >= p["thick_bar"] * bar * six)
+            y = snare_voice(h, r, iv, bed, p, sr, heavy, thick_on=s >= tb * bar * six)
             g = (0.78 if heavy else 0.30) * vel_gain(v)
         else:
             r = root_at(s)
             y = hat_voice(h, r, chord_intervals(r % 12, tonic, scale), hiss_big, p, sr)
             g = 1.0 * vel_gain(v)
-        if s >= p["thick_bar"] * bar * six:  # the thicker half plays its quiet hits louder, so it is never the thinner half
-            g *= 1.0 + p["late_drums"] * (1.0 if (h.role == "hat" or v < 0.62) else 0.25) * (1.0 + 0.9 * min(1.0, max(0.0, s / (six * bar) - 6.0)))
+        if s >= tb * bar * six:  # the thicker half plays its quiet hits louder, so it is never the thinner half
+            g *= 1.0 + p["late_drums"] * (1.0 if (h.role == "hat" or v < 0.62) else 0.25) * (1.0 + 0.9 * min(1.0, max(0.0, s / (six * bar) - (nbars - 2))))
         drums_seg = y * g
         k = len(drums_seg)
         if s + k > len(drums):
@@ -594,6 +612,362 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
         drums[s : s + len(drums_seg)] += drums_seg
     out += drums
     return dc_block(out, sr, 22.0) * 0.85
+
+
+# ------------------------------------------------------------------ the take as a piece: abstract sections
+
+
+@njit
+def follow(x, att, rel):
+    """Asymmetric one-pole follower: rises with time constant att (samples), falls with rel."""
+    y = np.zeros(len(x))
+    s = 0.0
+    ka = 1.0 - np.exp(-1.0 / att)
+    kr = 1.0 - np.exp(-1.0 / rel)
+    for n in range(len(x)):
+        s += (ka if x[n] > s else kr) * (x[n] - s)
+        y[n] = s
+    return y
+
+
+def scramble(x: np.ndarray, rng, power: float = 0.7) -> np.ndarray:
+    """The founder's voice as air: STFT magnitudes (compressed a little), fresh random phases.
+    The envelope, the formants and the hum's partials stay; the waveform is gone."""
+    _, _, Z = signal.stft(x, 48000, window="hann", nperseg=NFFT, noverlap=NFFT - HOP, boundary=None, padded=False)
+    mag = np.abs(Z) ** power
+    fr = np.fft.irfft((mag * np.exp(1j * rng.uniform(0, TAU, mag.shape))).T, NFFT, axis=1) * signal.windows.hann(NFFT, sym=False)[None]
+    y = np.zeros(len(x) + NFFT)
+    for i in range(len(fr)):
+        y[i * HOP : i * HOP + NFFT] += fr[i]
+    y = y[:len(x)]
+    return y / (np.sqrt(np.mean(y**2)) + 1e-12)
+
+
+def frames_to_samples(v: np.ndarray, L: int, sr: int, fill=0.0) -> np.ndarray:
+    """A 200 Hz per-frame track as a per-sample curve of length L (held at its last value past the end)."""
+    v = np.nan_to_num(np.asarray(v, float), nan=fill)
+    return np.interp(np.arange(L) * (200.0 / sr), np.arange(len(v)), v)
+
+
+def hold_curve(env: np.ndarray, n: int, sr: int, tau: float) -> np.ndarray:
+    """env over the section, then past its end it dies away exponentially (the tail rings on)."""
+    out = env.copy()
+    k = len(out) - n
+    if k > 0:
+        out[n:] = out[n - 1] * np.exp(-np.arange(k) / (tau * sr))
+    return out
+
+
+def merge_notes(notes, min_len: int):
+    """Notes as (start, midi, vel): short ones fold into the note before, so the pad follows phrases, not grace notes."""
+    out = []
+    for nt in sorted(notes, key=lambda x: x.start):
+        if out and (nt.end - nt.start) < min_len:
+            continue
+        out.append([nt.start, nt.midi, nt.vel, nt.end])
+    if not out:
+        return []
+    out[0][0] = 0
+    return out
+
+
+class Strike:
+    """A hit made from a note's start, for the carved voices (same fields as the loop's hits)."""
+
+    def __init__(self, sample, nt, role, fit, sr):
+        self.sample, self.src, self.role = int(sample), int(sample) + 977 * int(nt.midi), role
+        self.vel, self.bright, self.dur = float(np.clip(nt.vel, 0.3, 1.0)), float(np.clip(nt.brt, 0.0, 1.0)), min(0.5, (nt.end - nt.start) / sr)
+        self.slot = 0
+        self.mouth = fit[sample : sample + int(0.03 * sr)].copy()
+
+
+def phrase_starts(notes, sr: int, min_dur: float, spacing: float):
+    """The notes worth marking: strongest first (loud, held, or after a rest), at least `spacing` seconds apart."""
+    ns = sorted(notes, key=lambda x: x.start)
+    score = []
+    for i, nt in enumerate(ns):
+        rest = (nt.start - ns[i - 1].end) / sr if i else 1.0
+        d = (nt.end - nt.start) / sr
+        score.append((nt.vel + 0.5 * min(d, 1.0) + (0.6 if rest >= 0.3 else 0.0)) if d >= min_dur else -1.0)
+    out = []
+    for i in np.argsort(score)[::-1]:
+        if score[i] < 0:
+            break
+        if all(abs(ns[i].start - o.start) / sr >= spacing for o in out):
+            out.append(ns[i])
+    return sorted(out, key=lambda x: x.start)
+
+
+def chord_track(notes, n: int, sr: int, tonic: int, scale: tuple, win: int, sus: bool):
+    """One diatonic chord per window of `win` samples: the triad of the key that holds the most of what was sung
+    (root, fifth and third weighted by duration and loudness), with a little loyalty to the chord before it."""
+    deg = [(tonic + s) % 12 for s in scale]
+    tri = []
+    for d in range(7):
+        iv = chord_intervals(deg[d], tonic, scale)
+        tri.append((deg[d], {(deg[d] + iv["t"]) % 12: 0.75, (deg[d] + iv["f"]) % 12: 0.85, (deg[d] + iv["s"]) % 12: 0.3, deg[d]: 1.0}))
+    segs, prev = [], 0
+    for w0 in range(0, n, win):
+        w1 = w0 + win
+        wt = np.zeros(12)
+        for nt in notes:
+            ov = min(nt.end, w1) - max(nt.start, w0)
+            if ov > 0:
+                wt[nt.midi % 12] += ov * (0.4 + nt.vel)
+        if wt.sum() <= 0:
+            segs.append((w0, prev))
+            continue
+        sc = [sum(wt[pc] * g for pc, g in tri[d][1].items()) + (0.15 * wt.sum() if d == prev else 0.0) for d in range(7)]
+        prev = int(np.argmax(sc))
+        segs.append((w0, prev))
+    out = []
+    for si, (w0, d) in enumerate(segs):
+        if out and out[-1][1] == d:
+            continue
+        out.append((w0, d))
+    return [(w0, deg[d], chord_intervals(deg[d], tonic, scale, sus=sus and (si % 5 == 2))) for si, (w0, d) in enumerate(out)]
+
+
+def chord_targets(chords, voicing, p, lo: int, hi: int, shift: int = 0):
+    seg_t = np.array([c[0] for c in chords], dtype=np.int64)
+    tgt = np.zeros((len(chords), len(voicing)))
+    roots = []
+    for si, (_, pc, iv) in enumerate(chords):
+        r = fold_root(pc + 48, lo, hi)
+        roots.append(r)
+        for k, (nm, octv, key, g, q, det, ext) in enumerate(voicing):
+            m = r + shift + (octv - p["top_drop"] if octv >= 24 else octv) + (iv[key] if key else 0)
+            tgt[si, k] = np.log2(mhz(m))
+    return seg_t, tgt, roots
+
+
+def run_bank(exc, seg_t, tgt, voicing, p, sr, fm, qm, thick, glide, q_mul=1.0):
+    amps = np.array([v[3] for v in voicing])
+    q0 = np.array([v[4] for v in voicing]) * q_mul
+    det = np.array([2.0 ** (v[5] / 1200.0) for v in voicing])
+    ext = np.array([v[6] for v in voicing])
+    gl = 1.0 - np.exp(-1.0 / (glide * sr))
+    y = bank(exc, tgt, seg_t, fm, qm, amps, q0, det, ext, thick, gl, float(sr))
+    return y / (np.sqrt(np.mean(y**2)) + 1e-12)
+
+
+def saturate(y, drive=1.5):
+    y = np.tanh(drive * y) / np.tanh(drive)
+    return y / (np.sqrt(np.mean(y**2)) + 1e-12)
+
+
+def gain_dip(L, start, depth, lead, tau, sr):
+    """The bed ducks into a hole where a kick lands (as in the loop)."""
+    g = np.ones(L)
+    nl, nf = int(lead * sr), int(0.005 * sr)
+    seg_n = int(5 * tau * sr)
+    t = np.arange(seg_n) / sr
+    f = 1 - depth * 0.5 * (1 - np.cos(np.linspace(0, np.pi, nf)))
+    seg = np.concatenate([f, np.full(max(0, nl - nf), 1 - depth), 1 - depth * np.exp(-t / tau)])
+    a = max(0, start - nl)
+    seg = seg[: max(0, L - a)]
+    g[a : a + len(seg)] = seg
+    return g
+
+
+# the voice layer: resonators on the sung note itself (octave, fifth, detuned doubles), as bank voicings
+# (name, offset in semitones above the note, -, gain, Q, detune cents, gated by the section's thickness)
+VOICE_HUM = [("n0", 0, None, 1.0, 46.0, 0.0, False), ("n1", 12, None, 0.85, 52.0, 0.0, False),
+             ("n5", 19, None, 0.45, 56.0, 0.0, False), ("n2", 24, None, 0.4, 60.0, 0.0, True),
+             ("d0", 0, None, 0.7, 60.0, 15.0, True), ("d1", 12, None, 0.6, 66.0, -13.0, True)]
+VOICE_WHISTLE = [("n0", 0, None, 1.0, 95.0, 0.0, False), ("n1", 12, None, 0.5, 110.0, 0.0, False),
+                 ("n5", 7, None, 0.35, 110.0, 0.0, False), ("d0", 0, None, 0.7, 120.0, 11.0, True),
+                 ("d1", 0, None, 0.6, 120.0, -9.0, True)]
+
+
+def voice_targets(nts, voicing, lo: int, hi: int):
+    seg_t = np.array([a[0] for a in nts], dtype=np.int64)
+    tgt = np.zeros((len(nts), len(voicing)))
+    for si, a in enumerate(nts):
+        m = a[1]
+        while m < lo:
+            m += 12
+        while m > hi:
+            m -= 12
+        for k, v in enumerate(voicing):
+            tgt[si, k] = np.log2(mhz(m + v[1]))
+    return seg_t, tgt
+
+
+def colour_bed(colors, L, lv_s, p, sr, rng, lift=1.4, slow=0.5):
+    """The take's noise, coloured by a path that brightens as the founder gets louder."""
+    T = L // HOP
+    tt = np.arange(T) * HOP / sr
+    K = len(colors)
+    pos = p["color_base"] + lift * np.interp(tt * sr, np.arange(L), lv_s) + slow * np.sin(TAU * tt / (4.0 * p["color_period"]) + p["color_phase"])
+    pos = np.clip(pos, 0, K - 1.0)
+    w = np.exp(-((pos[:, None] - np.arange(K)[None]) ** 2) / 0.5)
+    w /= w.sum(1, keepdims=True)
+    return synth_bed(colors, w, L, rng, p["jitter"])
+
+
+def render_section(sec, form, p: dict, roll: int) -> np.ndarray:
+    sr = form.sr
+    rng = np.random.default_rng([roll, zlib.crc32(b"breath-section"), zlib.crc32(sec.kind.encode()), sec.n, sec.start])  # sec.start: two sections of one length must not share their noise
+    tonic, scale = parse_key(form.key)
+    n = sec.n
+    L = n + 4 * sr
+    col = corpus(form.take, sr)
+    colors = col["colors"]
+    bar_n = int(round(4 * 60.0 / form.bpm * sr))
+    fit = np.zeros(L)
+    fit[: min(n, len(sec.fit))] = sec.fit[:n]
+    lv = frames_to_samples(sec.level, L, sr)
+    lvn = np.clip((lv - 8.0) / 28.0, 0, 1)
+    if sec.kind == "noise":
+        y = noise_section(sec, form, p, roll, rng, L, col, fit, lv, lvn, tonic, scale, bar_n)
+    else:
+        y = tonal_section(sec, form, p, roll, rng, L, col, fit, lv, lvn, tonic, scale, bar_n)
+    # the end hands over: the level falls to a fifth across the last second or so, and what rings on past it carries that
+    tt = np.arange(L) / sr
+    k = np.clip((tt - (n / sr - 1.3)) / 1.3, 0, 1)
+    y *= 1.0 - 0.72 * (3 * k**2 - 2 * k**3)
+    # the section opens from nothing (a few ms), and dc is blocked
+    f0 = int(0.06 * sr)
+    y[:f0] *= np.sin(np.linspace(0, np.pi / 2, f0)) ** 2
+    y = dc_block(y, sr, 22.0)
+    y *= TARGET_RMS / (np.sqrt(np.mean(y[:n] ** 2)) + 1e-12)
+    pk = np.abs(y).max()
+    if pk > 0.9:
+        y *= 0.9 / pk
+    return y
+
+
+TARGET_RMS = 0.075
+
+
+def tonal_section(sec, form, p, roll, rng, L, col, fit, lv, lvn, tonic, scale, bar_n):
+    """Hum and whistle: a pad of resonators tuned to the sung note and to a chord of the key around it, excited by
+    the founder's own breath and voice (scrambled to air) and the take's noise colours; it swells with the phrases."""
+    sr, n = form.sr, sec.n
+    whistle = sec.kind == "whistle"
+    colors = col["colors"]
+    ones = np.ones(L)
+    # --- envelopes from the founder's phrasing
+    # the pad breathes with the phrases, in dB: the founder's own dynamics, a breath between phrases lets it fall away
+    lvs = follow(np.maximum(lv, 0.0), 0.03 * sr, 0.6 * sr)
+    padenv = hold_curve(10.0 ** (np.clip((lvs - 36.0) * p["dyn"], -50, 0) / 20.0), n, sr, 1.8)
+    voiceenv = hold_curve(10.0 ** (np.clip((follow(np.maximum(lv, 0.0), 0.05 * sr, 0.4 * sr) - 34.0) * 1.2, -60, 0) / 20.0), n, sr, 0.9)
+    slowlv = follow(lvn, 1.5 * sr, 3.0 * sr)
+    thick = hold_curve(np.clip((slowlv - 0.35) / 0.35, 0, 1) ** 1.5, n, sr, 3.0)
+    # --- the exciter: the founder's voice as air, and the take's noise
+    raw = p["raw"] * (1.0 if not whistle else 0.5)  # how much of the voice is left as it was; the rest is scrambled to air
+    air = scramble(fit, rng, 0.7 if not whistle else 0.6) * (1 - raw) + raw * fit / (np.sqrt(np.mean(fit[:n] ** 2)) + 1e-12)
+    bed = colour_bed(colors, L, follow(lvn, 0.5 * sr, 1.0 * sr), p, sr, rng, 1.4 if not whistle else 2.0)
+    exc = p["air_w"] * air + p["bed_w"] * bed
+    nts = list(sec.notes)
+    mnotes = merge_notes(nts, int(p["note_min"] * (1.0 if not whistle else 0.8) * sr))
+    # --- the chord pad
+    chords = chord_track(nts, n, sr, tonic, scale, bar_n if not whistle else int(1.5 * bar_n), p["sus"])
+    if not chords:
+        chords = [(0, tonic, chord_intervals(tonic, tonic, scale))]
+    voicing = p["voicing"]
+    seg_t, tgt, roots = chord_targets(chords, voicing, p, 33, 44)
+    qm = np.ones(L)
+    fm = np.ones(L)
+    pad = run_bank(exc, seg_t, tgt, voicing, p, sr, fm, qm, thick, max(p["glide"], 0.12), p["q_mul"])
+    pad = saturate(pad, 1.1)
+    # --- the voice layer: resonators on the note itself
+    vv = VOICE_WHISTLE if whistle else VOICE_HUM
+    vt, vtgt = voice_targets(mnotes or [[0, 57, 0.5, n]], vv, 40 if not whistle else 70, 100)
+    vexc = (0.5 * air + 0.8 * bed) if not whistle else 0.4 * air + 0.8 * sketch.filt(bed, "hp", 1200.0, 0.7, sr)
+    voice = run_bank(vexc, vt, vtgt, vv, p, sr, fm, qm, thick, p["vglide"] if not whistle else 0.7 * p["vglide"], p["q_mul"] if not whistle else 1.0)
+    voice = saturate(voice, p["vsat"])
+    if whistle:  # keep the air below the codec zone
+        hiss = sketch.filt(bed, "hp", 2500.0, 0.7, sr)
+        hiss = lp_pump(hiss, np.full(L, 5500.0), float(sr))
+        hiss /= np.sqrt(np.mean(hiss**2)) + 1e-12
+        sig = (0.63 * p["pad_gain"] * pad * padenv + p["voice_gain"] * 1.1 * voice * voiceenv + 0.18 * hiss * voiceenv)
+    else:
+        sig = (p["pad_gain"] * pad * padenv + p["voice_gain"] * voice * voiceenv)
+    # --- the few kicks of a hum: the pad's bottom collapses into a thump, the pad ducks into the hole
+    kicks = [h for h in sec.hits if h.role == "kick" and h.vel >= 0.5]
+    for nt in phrase_starts(nts, sr, 0.12 if not whistle else 0.1, p["spacing"]):
+        kicks.append(Strike(nt.start, nt, "kick" if not whistle else "snare", fit, sr))
+    kicks.sort(key=lambda h: h.sample)
+    if kicks:
+        lowbed = signal.sosfilt(signal.butter(2, p["kick_lp"], "lp", fs=sr, output="sos"), pad)
+        duck = np.ones(L)
+        drums = np.zeros(L + sr)
+        for h in kicks:
+            r = roots[max(0, int(np.searchsorted(seg_t, h.sample, side="right")) - 1)]
+            duck *= gain_dip(L, h.sample, 0.8 * p["duck"], p["pre"], 0.22, sr)
+            if h.role == "kick":
+                k = kick_voice(h, r, lowbed, bed, p, sr, True)
+            else:
+                k = snare_voice(h, r, chord_intervals(r % 12, tonic, scale), bed, p, sr, True, True)
+            m = min(len(k), len(drums) - h.sample)
+            drums[h.sample : h.sample + m] += k[:m] * p["strike_gain"] * vel_gain(h.vel)
+        sig = sig * duck + drums[:L] * np.sqrt(np.mean(sig[:n] ** 2))
+    return sig
+
+
+def noise_section(sec, form, p, roll, rng, L, col, fit, lv, lvn, tonic, scale, bar_n):
+    """Noise: the bed collapsing and churning. Every one of the founder's hits opens the resonators and the gate;
+    between them the chord rings. The chord steps down the key a bar at a time and the whole bank falls away at the end."""
+    sr, n = form.sr, sec.n
+    colors = col["colors"]
+    K = len(colors)
+    hits = sorted(sec.hits, key=lambda h: h.sample)
+    # --- gate, opening and dives from the hits
+    gate = np.zeros(L)
+    opn = np.zeros(L)
+    fm = np.ones(L)
+    for h in hits:
+        s = h.sample
+        m = min(L - s, int((0.35 + 0.3 * h.dur) * sr))
+        if m <= 0:
+            continue
+        t = np.arange(m) / sr
+        a = np.minimum(1.0, t / 0.004)
+        burst = (0.35 + 0.65 * h.vel) * a * np.exp(-t / (0.045 + 0.25 * h.dur))
+        gate[s : s + m] = np.maximum(gate[s : s + m], burst)
+        opn[s : s + m] = np.maximum(opn[s : s + m], (0.4 + 0.6 * h.vel) * np.exp(-t / 0.09))
+        if h.role == "kick" or h.vel > 0.58:
+            fm[s : s + m] *= 1 + (0.6 + 0.8 * h.bright) * p["dive"] * (0.4 + 0.6 * h.vel) * np.exp(-t / p["dive_tau"])
+    tt = np.arange(L) / sr
+    secn = n / sr
+    ph = tt / secn
+    bs = bar_n / sr
+    # the churn: each of the first bars the whole bank slides down from above onto its chord (a collapse, three times over,
+    # a little deeper each), and in the last bar it falls away for good: two octaves, with the level
+    nb = max(1, int(round(n / bar_n)))
+    pb = (tt / bs) % 1.0
+    bar_i = np.minimum((tt / bs).astype(int), nb - 1)
+    depth = np.array([0.5 + 0.4 * b for b in range(nb)])[bar_i]
+    last = bar_i >= nb - 1
+    fm *= 2.0 ** (depth * (1 - pb) ** 2.2 * (~last))
+    fall = np.clip((tt - (nb - 1) * bs) / (bs + 3.0), 0, 1)
+    fm *= 2.0 ** (-2.2 * fall**1.4)
+    arc = (0.6 + 0.4 * np.clip(ph / 0.75, 0, 1)) * (1.0 - 0.8 * fall**1.1)
+    arc = hold_curve(arc, n, sr, 1.5)
+    lvs = follow(lvn, 0.05 * sr, 0.2 * sr)
+    env = (p["gate_floor"] + (1.0 - p["gate_floor"]) * gate) * arc * (0.55 + 0.45 * lvs)
+    env = hold_curve(env, n, sr, 1.2)
+    # --- exciter: their noise and the take's colours, brightening toward the middle of the section
+    bed = colour_bed(colors, L, np.clip(ph * 1.3, 0, 1) * 0.6 + 0.4 * lvn, p, sr, rng, 1.6, 0.4)
+    exc = 0.8 * fit / (np.sqrt(np.mean(fit[:n] ** 2)) + 1e-12) + 0.7 * bed
+    # --- the chord steps down A, G, F, E (the key's own, a bar each) and glides quickly: the churn
+    deg = [(tonic + s) % 12 for s in scale]
+    walk = [0, 6, 5, 4]
+    chords = []
+    for b in range(nb):
+        pc = deg[walk[b % 4]]
+        chords.append((b * bar_n, pc, chord_intervals(pc, tonic, scale, sus=p["sus"] and b == 2)))
+    voicing = p["voicing"]
+    seg_t, tgt, _ = chord_targets(chords, voicing, p, 33, 44)
+    thick = hold_curve(np.clip((np.arange(L) / (bar_n) - 1.0) / 1.0, 0, 1) ** 1.5, n, sr, 3.0)
+    qm = 1.0 / (1.0 + 2.2 * np.clip(opn, 0, 1.5))
+    res = run_bank(exc, seg_t, tgt, voicing, p, sr, fm, qm, thick, 0.025, p["q_mul"] * p["noise_q"])
+    res = saturate(res, p["noise_sat"])
+    dry = lp_pump(bed, 300.0 + 3200.0 * np.clip(opn, 0, 1.6) + 1200.0 * gate, float(sr))
+    dry /= np.sqrt(np.mean(dry**2)) + 1e-12
+    return (res + p["noise_dry"] * dry) * env
 
 
 # ------------------------------------------------------------------ voices
@@ -737,3 +1111,4 @@ PALETTE = sketch.Palette(
     levels={"kick": 1.0, "snare": 1.0, "hat": 1.0, "phrase": 1.0},
 )
 PALETTE.render_loop = render_loop
+PALETTE.render_section = render_section
