@@ -477,9 +477,6 @@ dependencies = [
 [[package]]
 name = "takedown-app"
 version = "0.1.0"
-dependencies = [
- "takedown-core",
-]
 
 [[package]]
 name = "takedown-cli"

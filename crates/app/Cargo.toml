@@ -12,8 +12,6 @@ authors.workspace = true
 name = "takedown-app"
 path = "src/main.rs"
 
-[dependencies]
-takedown-core.workspace = true
 
 [lints]
 workspace = true

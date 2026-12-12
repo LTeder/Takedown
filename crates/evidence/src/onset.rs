@@ -126,14 +126,14 @@ impl Flux {
         let reference = &self.history[slot];
         let n = self.current.len();
         let mut flux = 0.0;
-        for b in 0..n {
+        for (b, &cur) in self.current.iter().enumerate() {
             let lo = b.saturating_sub(1);
             let hi = (b + 1).min(n - 1);
             let r = reference[lo..=hi]
                 .iter()
                 .copied()
                 .fold(f32::NEG_INFINITY, f32::max);
-            flux += (self.current[b] - r).max(0.0);
+            flux += (cur - r).max(0.0);
         }
         self.history[slot].copy_from_slice(&self.current);
         self.count += 1;

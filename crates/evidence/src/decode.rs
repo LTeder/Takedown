@@ -143,12 +143,12 @@ impl Grid {
     fn report(&self, pf: &PitchFrame, b: usize) -> f32 {
         let mut hz = self.hz(b);
         let mut best = usize::MAX;
-        for c in 0..N_CANDIDATES {
-            if let Some(cb) = self.bin_of(pf.cand_hz[c]) {
+        for &cand in pf.cand_hz.iter().take(N_CANDIDATES) {
+            if let Some(cb) = self.bin_of(cand) {
                 let dist = cb.abs_diff(b);
                 if dist <= 1 && dist < best {
                     best = dist;
-                    hz = pf.cand_hz[c];
+                    hz = cand;
                 }
             }
         }
