@@ -53,9 +53,9 @@ pub(crate) const FLOOR_MARGIN_DB: f32 = 45.0;
 /// the take, so digital silence does not put a knee at zero.
 const FLOOR_RANGE_DB: f32 = 120.0;
 
-/// Default decision used by `cli analyze`; the drums crate owns the real one.
+/// Default decision used by `cli analyze`; the lens owns the real one.
 /// Threshold from the SuperFlux paper; refractory window at the top of the
-/// 30 to 60 ms range in `docs/research/08` section 5; a candidate within
+/// 30 to 60 ms range usual for beatbox onsets; a candidate within
 /// the continuation window after a kept onset must rise at least
 /// `DEFAULT_MIN_RISE_DB` out of its floor, which merges "b + oom" style
 /// two-part sounds. Window and rise were chosen on AVP (see docs/STATUS.md).

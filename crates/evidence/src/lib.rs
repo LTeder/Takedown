@@ -5,7 +5,10 @@
 //! [`decode::decode`], which turns stored pitch candidates into one f0 track
 //! and is called by the lens with its own settings (and by `cli analyze` with
 //! defaults for evaluation), and [`onset::pick`], the default onset decision.
-//! Recipes follow `docs/research/08-review-ml-plan.md` section 2.
+//! Methods: pYIN with Viterbi decoding and an octave-jump penalty for f0,
+//! A-weighted log power for loudness, centroid in harmonic units plus tilt for
+//! brightness, cepstral peak prominence for breathiness, and SuperFlux with
+//! energy backtracking for onsets.
 
 pub mod decode;
 pub mod floor;

@@ -1,26 +1,15 @@
 # Core types: v0.1 design
 
-*2026-10-21; reconciled with the code 2026-12-12. Output of the step-3 design panel: three attempts at MASTER-PLAN §4.1 under §3 (renderer lens A, round-trip lens B, persistence lens C), three adversarial judges, one synthesis. The implementer follows this document in one pass. MASTER-PLAN wins on conflict, except for the deviations listed in §7, each of which also goes in DECISIONS.md. The attempts and judge reports are not kept in the repository. Core and the render contract are frozen, so where the code and this document differ, the code is the reference; sections 2.1 to 2.15 show the code's names and signatures, and anything the code lacks is marked "not yet implemented".*
+Spec of the core types and the render contract. Core and the render contract are frozen, so where the code and this document differ, the code is the reference; anything the code lacks is marked "not yet implemented".
 
 ---
 
-## 1. Summary
+## 1. Status
 
-**Winner: attempt A.** No attempt had a fatal break. Counting distinct major breaks across the three judges, A had 6, B 7 and C 8. A had none in its render contract (driver, segment plan, latency, allocation), which is the part most expensive to retrofit and the one every CLAUDE.md render property rests on. A's six majors close with contained grafts:
-- B's gate spans replace A's gate curve, which also simplifies A's activity computation.
-- B's `quantise` projection and edit application are added as modules.
-- Per-trigger seeds become anchor-local.
-- C's persistence rules replace A's.
-
-B's render majors would have needed its backend trait replaced wholesale by A's driver. C needed both other designs.
-
-The result takes A's time base, render contract and seed tree, B's ControlTrack shape, MIDI projection and edit semantics, and C's keys, evidence cache, migrations and render slots. A's live-playback machinery (seek, track swap, latency reporting) is deferred to the plugin. The render contract lives in `takedown-render::contract`, where MASTER-PLAN §4.3 puts it. `takedown-render` has no other module yet: the lens, conditioning, mod matrix, mangle chain and voices are not yet implemented.
-
-| Attempt | Fatal | Major: J1 render / J2 round trip / J3 persistence | Distinct majors | Cost to close |
-|---|---|---|---|---|
-| A | 0 | 0 / 4 / 2 | 6 | three module grafts from B, one seed-derivation change, two persistence rules |
-| B | 0 | 3 / 4 / 1 | 7 | replace its backend trait and driver with A's; thread an anchor through track and codec; four small fixes |
-| C | 0 | 3 / 5 / 2 | 8 | needs A's driver and B's track shape and edits, i.e. both other designs |
+- Sections 2.1 to 2.15 and 3.1 to 3.6 describe built code in `crates/core` and `crates/render`.
+- Section 2.16 and 3.7 describe the midi crate, which is not built (`crates/midi` holds one doc comment).
+- The design came from a three-way panel whose calls are recorded in docs/DECISIONS.md (the "Core types" entries).
+- A voice's lens lives with the voice, not in `takedown-render`: the Formula lens is `crates/drums/src/formula/lens.rs`. `takedown-render` holds only `contract`.
 
 ---
 
@@ -714,7 +703,7 @@ pub struct RenderInputs {
     pub interp: InterpKey,
     pub evidence: Option<Hash32>,      // content hash of the evidence actually used; None for Imported
     pub hits: Option<Hash32>,          // content hash of the hit set actually used
-    pub lens_version: u32,             // the running render::lens::LENS_VERSION (not yet implemented: render has no lens module)
+    pub lens_version: u32,             // the running lens version of the voice's lens; no source yet (render has no lens module, and no voice exports a version)
     pub backends: Vec<BackendStamp>,   // sorted and unique: the backends actually used
     pub contract: u32,                 // the running RENDER_CONTRACT_VERSION
     pub rate: SampleRate,
@@ -990,7 +979,7 @@ Zero-length events at p are emitted only by the call whose block contains p. The
 
 The render CI check, `tail_overrun < 1e-3` for every backend at its palette ranges' extremes, is not yet implemented: the toy is the only backend.
 
-### 2.16 What `takedown-midi` must do
+### 2.16 What `takedown-midi` must do (not built)
 
 Not yet implemented: `takedown-midi` holds a doc comment only. Everything below is the specification.
 
@@ -1136,7 +1125,7 @@ Before merging the contract, mutation-check the suite. Each of these deliberate 
 - the driver skips a reset;
 - trigger noise is indexed by absolute sample.
 
-### 3.7 midi: round trip (not yet implemented; to be written when the midi crate is built)
+### 3.7 midi: round trip (not built; to be written with the midi crate)
 
 | Test | Generator | Proves |
 |---|---|---|
@@ -1151,162 +1140,42 @@ Before merging the contract, mutation-check the suite. Each of these deliberate 
 
 ---
 
-## 4. Breaking scenarios
+## 4. Contract bends awaiting the next contract version
 
-No judge found a fatal break. Every major break, the attempts it broke, and how the final design closes it:
+The Formula voice, the first Rust voice, bent the contract in eight places without changing `core` or the contract. The contract change batch (docs/PLAN.md, milestone "The take as a piece in Rust") waits for this list plus the next voice's.
 
-| # | Scenario (judge) | Broke | Final design |
-|---|---|---|---|
-| 1 | Backend declares 64 samples of latency; the hit sounds 64 samples late and only 416 of its 480 samples survive (J1) | B, C | The driver pre-rolls L offline, and the plan extends activity by L. `latency_compensation_is_a_pure_shift` |
-| 2 | A reset at the midpoint of a 60 ms silent run cuts an honest 100 ms release (peak 0.329, then 0) (J1, J3) | C | `BackendInfo.tail_frames`; resets go at the start of the next activity after at least 50 ms of quiet beyond tail and latency; `tail_overrun` audits every backend. `release_survives_to_declared_tail` |
-| 3 | Only a Body-derived seed reaches the backend, so Mangle rolls and region rolls are inaudible and rolling Body moves the mangle randomness (J1) | B, C | `VoiceSeeds { body, mangle }` at reset, plus per-trigger seeds with region rolls folded in by anchor. `seed_tree_independence`, `region_reroll_locality` through a render |
-| 4 | Hit identity is its position: a timing-feel roll or a one-tick Reaper nudge re-rolls the body (2000 of 2000 samples differ), and the exciter slice misses the transient (J1, J2) | B, C | `anchor` on hits and spans; seeds and slices derive from it; trigger noise is indexed from `at`. `moving_a_trigger_shifts_its_output`, `nudged_hit_keeps_its_sound` |
-| 5 | Gate curve and NoteOn/NoteOff disagree: a 1 s audible hum exports zero notes, and a NoteOn under gate 0 is reset mid-note (J2) | A, C | No gate curve: the gate is spans with links, and activity and NoteView both come from the spans. `gate_and_notes_agree` |
-| 6 | NoteView drops retriggered segments, covering 48,000 of 95,000 sounding samples (J2) | C | One note per span. `gate_and_notes_agree` regression |
-| 7 | No lossy projection exists, and the track holds things MIDI cannot carry (anchor, slice ref, voice slot, f32 hit fields, NoteOn pitch) (J2) | A, C | `ControlTrack::quantise` in core; anchors re-attached on import; slices derived; voices route by role; 7-bit hit fields; gate events without pitch. Round-trip tests in 3.4 and 3.7 |
-| 8 | Region rolls widened to whole segments re-roll every hit of a dense take; an insertion that merges segments re-rolls an unrelated hit (J2 major, J1 minor) | A | Region rolls fold only into per-trigger seeds, by anchor; voice seeds never fold them. `region_rolls_are_local`, `inserting_a_hit_keeps_other_seeds` |
-| 9 | Edit application is undefined: no apply, no snapping, no dormancy; a SplitAt in silence is reported as applied (J2) | A, C | `apply_edits` with Outcome and Dormancy, 20 ms split snapping and a 10 ms minimum piece. `split_semantics`, `edits_survive_rederivation` |
-| 10 | AddHit doubles a re-derived hit 3 ms away, giving a flam and a doubled MIDI note (J2) | B | AddHit carries a HitAnchor, and a hit within tolerance takes the role instead (`Merged`). `add_hit_merges_with_rederived_hit` |
-| 11 | `midi_exact` lets the 12-channel hit lane choke audio decays: a 400 ms hat renders 280 ms (J2) | B | The renderer plays the full-resolution track; choking exists only in the `.mid` and is reported. `midi_exact` is deferred and, when added, excludes the choke |
-| 12 | Dice are lost on `.mid` import, so every hit re-rolls after a one-note edit (J2) | B (and C) | SeedTree and LensSettings sit on the Interpretation for both sources. `imported_midi_renders_identically` uses the interpretation's own tree |
-| 13 | An older build opens newer lens settings and silently drops the new field on save (J3) | A, B | deny_unknown_fields on every persisted struct, no per-struct versions, a schema bump on every on-disk change, and TooNew. `unknown_fields_refused`, `newer_and_missing_schema_refused` |
-| 14 | Durable renders sit in a deletable `cache/`, and render paths collide across lens and backend versions (J3) | A, B | `renders/<WavId>.wav` outside `cache/`, and RenderRef holds its full inputs. `render_files_are_content_addressed` |
-| 15 | RenderKey omits the running lens version, so a stale render is reported fresh (J3) | B | RenderInputs record the running lens version, backend stamps, contract version, and evidence and hits content. `render_key_tracks_running_versions` |
-| 16 | Changing a skipped default silently changes meaning under an unchanged key (J3) | C | Every field is written to disk; keys omit only frozen reproducing values; new fields arrive by migration. `default_change_keeps_meaning_and_key` |
-
-Minor breaks, fixed or accepted:
-
-| Minor break (judge) | Broke | Resolution |
-|---|---|---|
-| An exciter outlives a short hit and is hard-cut (J1) | A | A slice never outlives its event |
-| Triggers sharing an anchor share noise and sum coherently (J1) | A | Ordinal in trigger seeds |
-| A backend can play NoteOn's pitch (J1, J2) | A, C | Gate events carry no pitch |
-| A republished track resets the backend mid-phrase (J1) | A | Deferred with seek and swap; a swap will happen only at a reset point |
-| Live seek, swap and latency reporting machinery in v0.1 (J1, J2, J3) | A | Deferred to v0.2 (§6) |
-| Take-rate and render-rate positions mix without a compile error (J1) | B | `TimelinePos` and `RenderPos` |
-| A hit's `at + dur` overflows: a panic in debug, accepted in release (J1) | B, C | `checked_add` and a 60 s cap |
-| `midi_exact` brings 7-bit CC steps into the audio (J1) | B | Deferred; the renderer plays full resolution |
-| A sample rate of 8 Hz is accepted (J1) | B | 1 kHz minimum |
-| Validation accepts nonsense values (J1) | C | Validated ControlTrack |
-| Every backend scans triggers and aligns cells itself; the driver calls `prepare` (J1) | B, C | The driver owns event order; `prepare` stays outside it |
-| Exciters have no path to take audio (J1) | C | `SliceSource` and `SliceBank` at bind time |
-| Two voices share one pitch curve, so per-note bends conflict (J2) | A | One monophonic phrase lane |
-| A hits-only take loses its curves under quantise (J2) | B | Hit fields are self-contained (breath added); the renderer plays the unquantised track |
-| Region rolls have no path to the renderer (J2) | B | Trigger seeds |
-| Serum plays a one-tick Legato overlap as a retrigger; a tail glides to the next note's preloaded pitch (J2) | B | Documented; CC68 is an extension point |
-| Hashes over serde_json text include edit ids (J2, J3) | A, B | KeyWriter; ids excluded |
-| Edit order is part of the key (J2) | C | Accepted: order is meaning |
-| An f32 preset widened into `serde_json::Value` drifts after one save (J3) | A, B | Typed Params; float_roundtrip |
-| Adding a field re-keys every render (J3) | A, B | Reproducing values are omitted from keys |
-| A serde_json printing change silently re-keys everything (J3) | A, B | Bit-based encoding and frozen fixtures |
-| RenderKey omits the evidence actually used (J3) | A | Evidence and hits content in RenderInputs |
-| 10-minute evidence as 28 MB of JSON (J3) | A, B | `.tkev` container |
-| A missing migration step panics; a missing schema is read as 0 (J3) | A, B | `chain_is_total`; `MissingVersion` |
-| Toggling a lock re-keys the render (J3) | A, B, C | Locks are outside keys |
-| One render slot per layer (J3) | A, B | One slot per rate |
-| ForceRole stores a role index (J3) | A, B | `RoleName` |
-| The take id needs the whole take in memory (J3) | A, B | `TakeHasher` |
-| Platform class in the key marks portable WAVs stale (J3) | B | Provenance only |
-| f64 grid and host-anchor values drift through JSON (J3) | C | No f64 in keyed state; float_roundtrip |
-| Widening an f32 field to f64 changes keys (J3) | C | Widening is a rename plus a migration |
-| An integer preset parameter is rounded through f32 (J3) | C | `ParamValue::Int` |
-| Takes with identical PCM collide (J3) | C | Accepted: deduplicated to one take (§7) |
-| A MIDI-sourced layer cannot be saved (J3) | C | `ControlSource::Imported` |
-| The migration test strips renders (J3) | C | `migration_chain` keeps them |
-| A newer project cannot be opened read-only (J3) | C | Deferred (§6) |
-| `render_segmented` allocates (J3) | C | The plan is precomputed at bind time |
-| `Provenance.params` would hold a user's range calibration (J3) | C | Fixed analyser constants only |
-| A home-grown 428-line serde encoder (J1, J2, J3) | C | A small KeyWriter with exhaustive destructuring |
+1. **Terms with no event.** The ghosts, blips and second-half buzz run off the counter, not off any hit, so a voice silent after its activity has to cut them. The voice outputs zero from the segment's `quiet_from`, and the lens keeps it active by extending each hit to the next event within a bar (`RING_S`, 0.25 s, otherwise). A section or energy lane, or a span voice for a groove, would say this directly.
+2. **No role names in the voice.** `BoundTrack` exposes role indices but not names, so the lens hands the voice its kick, snare and hat indices at construction.
+3. **The grid is static.** Tempo, swing, loop length, where the loop starts and the second-half switch are voice parameters. The track has no tempo map, section or position-in-loop lane. A take whose tempo moves, or a form with sections, needs one.
+4. **Hits are quantised.** The voice places each event on the nearest 16th, so the track's sample times matter only to the nearest slot. Feel lives in the swing, not in the hits.
+5. **Pitch latched at gate on.** A pluck reads `pitch_st` at its `NoteOn` or `Retrigger`; `NoteOff` does nothing, so a note rings until the next pluck. For audio and `.mid` to agree, the lens holds the pitch flat over each span, so the lower-median key (2.8, NoteView) is the latched note and no bend is needed. A hit that carries pitch would remove the phrase lane from a drum voice.
+6. **Circular state needs a primer.** The sketch's tables wrap, so a loop heard from cold differs in its first beats. The lens renders an extra cycle before the one that counts.
+7. **No normalisation.** A voice never sees its whole render. It plays at a fixed -6 dB after its DC blocker, which keeps any byte stream under full scale: the blocked stream reached 1.45 on the founder's take as an eight-bar loop.
+8. **The arrangement's remapping happens before the track.** Half-time, double-time and fill-repeat are applied in the Python export, not by a lens stage. A Rust loop lens would own them.
 
 ---
 
-## 5. Grafts and rejected alternatives
+## 5. Rejected alternatives
 
-| From | Grafted |
-|---|---|
-| A (base) | the time base: `TimelinePos` and `RenderPos`, the integer `ControlClock`, exact u128 rescaling with `lead`; BoundTrack, the segment plan (tail, latency, slack frame, reset at the start of activity), the driver's event order, latency pre-roll; the SeedTree on the Interpretation; anchor separate from `at`; `VoiceSeeds`; the exciter bank, now `SliceBank`; `ControlSource::Imported` with a stored track; validated-only ControlTrack; testkit (`tail_overrun`, counting allocator, non-degeneracy guard) |
-| B | gate spans with Detached, Retrigger and Legato links; gate events without pitch; Legato emits no trigger; `U7` and `Velocity` hit fields; `quantise` with its lattice and semitone-preserving snap; NoteView keys from the lower median; integer TempoMap and TimeMap with `exportable_for`; MpeProfile with lanes as channel ranges and its encoding rules; `apply_edits` with Outcome and Dormancy, split snapping, minimum piece, JoinAt, `rebased`; slices clamped to the event; gate events before hits at ties |
-| C | the canonical key rules (floats by bits, integer width ignored, names sorted, variants by name, None omitted, frozen fixtures); EvidenceKey kept apart from content hash, `resolve_evidence`; the `.tkev` container; `TakeHasher`; RenderInputs with contract version and evidence content; one render slot per rate, `StaleReason`; durable directories outside `cache/`; migrations on untyped JSON, deny_unknown_fields, `chain_is_total`, frozen fixtures, TooNew, atomic save with backup; roles and teach labels by name and time; palettes by content hash; hex seeds; typed Params; project-counter ids |
-
-| Rejected | From | Why |
-|---|---|---|
-| Live seek, `provisional_until`, track swap, `LatencyMode::Report` in v0.1 | A | v0.1 renders offline and plays WAVs. All three judges called it v0.2 weight |
-| A continuous gate curve | A, C | A second source of truth that lets audio and MIDI disagree (scenarios 5, 6) |
-| `NoteOn { pitch_st }` | A, C | Lets a backend become a note player (hard rule 1) |
-| Region rolls folded into segment seeds | A | Re-rolls hits outside the region (scenario 8) |
-| A per-struct `LensSettings.version` | A, B | Invites silent truncation (scenario 13). One version per document |
-| Content hashes over serde_json text | A, B | Hash depends on float printing and preserve_order, and includes ids |
-| Render files under `cache/`, named by interp hash | A, B | Durable artefacts became deletable and collided (scenario 14) |
-| `midi_exact` on by default | B | Quantises the audio and chokes decays (scenario 11; J1 minor) |
-| `TimeWarp` and HostAnchor-to-TimeMap in v0.1 | B | Nothing uses them before the notes lens |
-| The MPE codec in core | B | MASTER-PLAN §4.3 puts it in midi; core keeps only `quantise` |
-| One backend seed derived from Body | B | Mangle and region rolls inaudible (scenario 3) |
-| Dice inside LensSettings | B, C | Lost on import (scenario 12) |
-| AddHit deduplicated only on an exact (at, role) match | B | Doubles re-derived hits (scenario 10) |
-| The `.mid` as the durable source, decoded on every load | B | Makes renders depend on codec versions; storing the decoded track at `controls/` and keeping the file as provenance avoids that |
-| A reset at the midpoint of the silent run | C | Cuts tails (scenario 2) |
-| A generic serde Serializer for keys | C | 428 lines whose design bugs become key-scope bugs. A small KeyWriter with compile-time exhaustiveness is smaller and makes scope visible |
-| `skip_serializing_if` on disk | C | The default-change trap (scenario 16) |
-| `RenderBackend` and the driver in core | A, B, C | MASTER-PLAN §4.3 places them in render. `render::contract` depends only on core and can be split out later |
-| A take record id separate from the audio content id | J3 suggestion | The plan defines the take id as the PCM hash; identical PCM deduplicates (§7) |
-| A `Canonical<ControlTrack>` newtype | B weakness | `encode` quantises internally, so there is nothing to guard |
+- A continuous gate curve: a second source of truth that lets audio and MIDI disagree. The gate is spans.
+- `NoteOn { pitch_st }`: lets a backend become a note player (hard rule: the renderer never sees notes).
+- Content hashes over serde_json text: they depend on float printing and key order, and include ids. Keys come from the canonical encoder.
+- Render files under `cache/`, named by interpretation hash: durable renders became deletable and collided across versions.
+- `midi_exact` on by default: it quantises the audio and chokes decays.
+- Dice inside `LensSettings`: lost on `.mid` import, so every hit re-rolls after a one-note edit. The SeedTree sits on the Interpretation.
+- A per-struct `LensSettings.version`: invites silent truncation. One version per document.
 
 ---
 
 ## 6. Deferred
 
-| Item | Lands | Extension point that keeps it cheap |
-|---|---|---|
-| Live seek, track swap at a reset point, latency reporting to the host, provisional output | v0.2 plugin | `EventCursor::new(at)` is already a binary-search seek; `Driver` gains `seek` and a `LatencyMode`; `BoundTrack::id` detects a swap |
-| Backend snapshot and restore, for partial re-render of drones with no 50 ms gap | when a drone needs it | default methods on `RenderBackend`; the driver starts from a snapshot instead of a reset point |
-| Stereo voices | revisit before the third backend lands | `BackendInfo.channels` and a channel-slice `run`; the split law is unchanged |
-| `midi_exact` (render `quantise(t)`) | when the founder asks | an additive LensSettings field; render calls `quantise` minus the choke |
-| Quantise, notes lens, TimeWarp, musical time from HostAnchor | v0.2 `notes` | additive LensSettings field by migration; TimeMap already exact; `HostAnchor` already stored |
-| Region reroll UI | v0.3 | `SeedTree.regions` and `trigger_seeds` exist and are tested |
-| Edits on Imported sources; "commit to notes" | v0.2 | `ControlSource::Imported` already holds a fixed track; edits apply to `TrackParts` |
-| Per-voice curves | if two continuous voices need different pitch | a ControlTrack format bump with a migration |
-| Binary imported-track format | if 10-minute imports matter | `ControlFile.schema_version` |
-| Per-column evidence provenance | when analyser upgrades become frequent | the container lists columns by name; container version 2 |
-| Read-only open of newer projects | v0.2 | `TooNew` carries the found version |
-| CC68 legato, 14-bit expression | when a DAW edit breaks legato | `MpeProfile.version` |
-| Undo-history-aware render GC, lock file against two instances | app | renders are content-addressed and `project.json` holds no paths |
+Live seek, track swap and latency reporting, the notes lens with quantise and TimeWarp, the region reroll UI, and edits on Imported sources: see docs/PLAN.md.
 
----
+- Backend snapshot and restore, for partial re-render of drones with no 50 ms gap: default methods on `RenderBackend`.
+- Stereo voices, before the third backend lands: `BackendInfo.channels` and a channel-slice `run`.
+- `midi_exact` (render `quantise(t)`), when the founder asks: an additive `LensSettings` field.
+- Per-voice curves, if two continuous voices need different pitch: a ControlTrack format bump with a migration.
+- Binary imported-track format, if 10-minute imports matter: `ControlFile.schema_version`.
+- Per-column evidence provenance, when analyser upgrades become frequent: container version 2.
+- CC68 legato and 14-bit expression, when a DAW edit breaks legato: `MpeProfile.version`.
 
-## 7. Assumptions the founder did not decide
-
-Each is one DECISIONS.md entry.
-
-1. Attempt A is the base design, and B's track shape, MIDI projection and edit semantics plus C's persistence rules are grafted onto it, because A had the fewest unresolved major breaks and none in its render contract.
-2. `RenderBackend`, `BoundTrack` and the driver live in `takedown-render::contract`, as MASTER-PLAN §4.3 places them, depending on core only so they can become a crate later; all three attempts had put them in core.
-3. The plan's `process(ctl, at, out)` and `reset(seed, at)` become driver-called hooks `reset(track, seeds, at)`, `cell`, `trigger` and `run`, so block-size invariance, reset placement and latency compensation are guaranteed once by the driver instead of by every backend.
-4. ControlTrack has no gate curve: the gate is a monophonic list of spans with Detached, Retrigger and Legato links, which matches monophonic voice input and makes gate and NoteOn/NoteOff one source of truth.
-5. NoteOn and Retrigger carry no pitch; NoteView derives each note's key from the pitch curve as the rounded lower median.
-6. Hits and spans carry an `anchor` (the evidence onset, their identity) separate from `at` (firing time), and seeds, take slices and edit targets key on the anchor.
-7. Exciter and voice-material slices are derived from the anchor, clamped to the event's duration and to a per-backend maximum (30 ms for exciters), so `Hit` stores no slice reference and MIDI need not carry one.
-8. Hit voices route by role, with no voice slot in the track; hit voices never read curves, so each hit carries its own 7-bit velocity, brightness, breath and mouth.
-9. The renderer plays the lens's full-resolution track and the `.mid` is its `quantise`, so audio and MIDI agree within quantisation; `midi_exact` is deferred.
-10. `quantise` lives in core and the SMF/MPE codec in `takedown-midi`.
-11. The default export map is 960 PPQ at 120 BPM, and until HostAnchor arrives in v0.2 the founder sets the export tempo to the Reaper project's tempo.
-12. The SeedTree and LensSettings sit on the Interpretation for both Lens and Imported sources, and MidiBinding stays outside the interpretation key.
-13. Region rolls fold only into per-event seeds by anchor; voice seeds are constant per voice.
-14. Per-trigger noise is indexed from the trigger's `at`, voice-level noise from the absolute sample.
-15. An imported `.mid` is stored decoded at `controls/<id>.json` with anchors re-attached, the original file is kept at `midi/<id>.mid`, and only Lens sources take edits in v0.1.
-16. The project directory adds durable `renders/`, `controls/`, `midi/`, `palettes/` and `teach/` alongside the plan's `audio/` and `cache/`; only `cache/` is deletable.
-17. LensSettings is versioned by the project schema version, not by its own version field.
-18. Every persisted field is written explicitly, every persisted struct denies unknown fields, every on-disk change bumps the schema, and newer files are refused.
-19. Keys omit only frozen reproducing values, and new fields arrive through a migration that writes that value into old files.
-20. Keys come from a small hand-written canonical encoder with exhaustive destructuring, never from JSON text or a generic serde serialiser.
-21. serde_json's `float_roundtrip` feature is enabled workspace-wide and keyed state holds no f64.
-22. RenderKey is built from the running lens, backend and contract versions plus the evidence and hits content actually used; platform class is provenance outside the key; each layer keeps one render per output rate.
-23. Ids, names, slider and aspect locks, edit ids and the palette name are outside keys; edit order is inside.
-24. Two takes with identical PCM are one take; the first record's metadata is kept.
-25. Accepted sample rates are 1 kHz to 1.536 MHz.
-26. Voices and layer renders are mono in v0.1.
-27. AddHit merges with any hit within its tolerance by forcing that hit's role instead of adding a second hit.
-28. Edits apply to the lens draft before timing feel and perceptual-centre pre-roll move `at`, with a 25 ms default tolerance, 20 ms split snapping and a 10 ms minimum piece.
-29. Curves floor amplitude at −120 dB, while the MIDI pressure lattice floors at −63.5 dB inside notes.
-30. Local ids are project counters that are never reused, and seed roots and project ids are supplied by the app.
-31. Evidence provenance params hold fixed analyser constants only; a user's range calibration is a lens parameter.
-32. Evidence columns are optional per analyser, so analyser v1 may omit vowel and class hints.
-33. Role names are `[a-z0-9_]{1,32}` and the default role-to-key map is GM drums, with `perc` as the fallback.

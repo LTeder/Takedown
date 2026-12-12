@@ -16,7 +16,7 @@ the same 7 bits, captured twice: the 8-bit byte stream before the 12 Hz DC block
 must match it exactly) and the blocked output without the final peak normalisation, which a voice
 cannot do because it never sees the whole render.
 
-`--page` builds the gate's blind pool (MASTER-PLAN, "The gate, re-baselined") at rolls 1 and 2: the Rust voice's
+`--page` builds the Formula port check page at rolls 1 and 2: the Rust voice's
 render, the sketch's, and a control render (the performance's hits shuffled in role, velocity, brightness and length,
 times kept, played by the Rust voice), with REF.wav as the unblinded reference row.
 
