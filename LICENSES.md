@@ -13,11 +13,15 @@ Takedown is GPL-3.0-or-later. Every third-party component, model weight set and 
 | proptest | MIT OR Apache-2.0 | Tests only (dev-dependency; `render` testkit feature) | Not in shipped binaries |
 | realfft, rustfft (HEnquist, ejmahler) | MIT; MIT OR Apache-2.0 | `evidence` FFTs (YIN, spectra, cepstrum) | crates.io |
 | hound (ruuda) | Apache-2.0 | `cli` WAV reading | crates.io |
-| Transitive crates.io dependencies | MIT, Apache-2.0, CC0-1.0, MIT-0 or Unlicense (each dual- or multi-licensed) | Pulled in by the rows above | Checked with `cargo metadata` on 2026-10-21; recheck when adding a dependency |
+| Transitive crates.io dependencies (rustfft, num-complex, num-traits, primal-check, strength_reduce, transpose, rand, getrandom and others) | MIT, Apache-2.0 or both; CC0-1.0 or MIT-0 (constant_time_eq); Unlicense OR MIT (memchr); (MIT OR Apache-2.0) AND Unicode-3.0 (unicode-ident); r-efi lists LGPL-2.1-or-later as a third option | Pulled in by the rows above | Checked with `cargo metadata --offline` on 2026-12-12: every crate offers a permissive option. Some are Windows-only or build-only (proc-macro crates). Recheck when adding a dependency |
+| numpy, scipy (NumPy and SciPy developers) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 (numpy, from its metadata); BSD 3-clause (scipy) | `research/` only: array maths, filters and resampling in sketches and evaluation | Python, never linked into Takedown. Versions pinned in `research/uv.lock` |
+| matplotlib | Matplotlib licence (PSF-based) | `research/` only: plots and spectrograms for reading renders | Python, never linked into Takedown |
+| mir_eval | MIT | `research/eval`: onset and pitch scoring (pinned 0.8.2) | Python, never linked into Takedown |
+| Python transitive dependencies in `research/uv.lock` (contourpy, cycler, decorator, fonttools, kiwisolver, packaging, pillow, pyparsing, python-dateutil, tzdata) | BSD-3-Clause, BSD-2-Clause, MIT, MIT-CMU, Apache-2.0 (packaging is Apache-2.0 OR BSD-2-Clause) | Pulled in by matplotlib, numba, mir_eval and scipy | Read from the installed `.dist-info` metadata on 2026-12-12 |
 | pedalboard (spotify/pedalboard) | GPL-3.0 | `research/week0` only: hosts audio plugins to render sketches | Python, never linked into Takedown |
 | numba, llvmlite (numba/numba) | BSD-2-Clause; Apache-2.0 WITH LLVM-exception | `research/week0` only: compiles per-sample feedback loops in sketches | Python, never linked into Takedown |
 | Installed third-party plugins (Surge XT, Applied Acoustics Systems Session instruments, Airwindows effects) | GPL-3.0-only; proprietary freeware; MIT | `research/week0` only: rendered as research oracles on the founder's machine | Nothing copied or shipped; the patch values found are the only artefact |
-| Pretrained model checkpoints (SwiftF0, PESTO, CREPE, ...) | Varies (code MIT/LGPL; weights trained on mixed-licence data) | Evaluation and comparison in `research/`; shipping decided per model with provenance recorded here | Policy: prefer clean sets, retrain where cheap |
+| Pretrained model checkpoints (SwiftF0, PESTO, CREPE, ...) | Varies (code MIT/LGPL; weights trained on mixed-licence data) | Evaluation and comparison in `research/`; shipping decided per model with provenance recorded here | None in use as of 2026-12-12: no `models/` directory, and nothing under `research/` imports a model runtime. Policy: prefer clean sets, retrain where cheap |
 
 ## Datasets
 

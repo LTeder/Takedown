@@ -9,7 +9,7 @@
 //! The log is taken relative to the take's own floor, band by band: each band
 //! is compressed as `log10(1 + max(m, floor) / (floor * K))`, where `floor` is
 //! that band's [`crate::floor::FLOOR_PERCENTILE`]th-percentile magnitude over
-//! the take and `K` puts the knee [`FLOOR_MARGIN_DB`] above it. Input gain
+//! the take and `K` puts the knee `FLOOR_MARGIN_DB` above it. Input gain
 //! and FFT length cancel in the ratio, so the same performance gives the same
 //! detection function at any recording level or capture rate. Anything below
 //! a band's floor reads as the floor, and so does the silence before the take,
@@ -18,7 +18,7 @@
 //! normal recording levels, and recall fell from 0.93 to 0.43 at -20 dB.)
 //! Each candidate is then refined to a sample position by finding the energy
 //! peak of the hit and backtracking to where the envelope rose out of the
-//! floor before it (see [`backtrack`]).
+//! floor before it (see `backtrack`).
 
 use std::cmp::Ordering;
 

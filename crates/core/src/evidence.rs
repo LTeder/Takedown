@@ -385,7 +385,7 @@ impl Evidence {
         self.n_frames
     }
 
-    /// An analyser may omit columns (analyser v1 has no vowel or class hints).
+    /// An analyser may omit columns (the current analyser has no vowel or class hints).
     pub fn column(&self, c: Column) -> Option<&[f32]> {
         self.columns
             .binary_search_by_key(&c, |(col, _)| *col)

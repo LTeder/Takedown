@@ -8,6 +8,9 @@ Open-source (GPL-3.0-or-later) Rust tool: beatbox, hum or breathe into a mic and
 - `docs/design/core-types.md` specifies the `core` types and the render contract; read the relevant section before changing either.
 - `docs/MASTER-PLAN.md` is authoritative. Where any other doc conflicts with it, the master plan wins, except a `docs/DECISIONS.md` entry dated after the plan's version, which wins until the plan is revised to match.
 - `docs/DECISIONS.md` is the append-only decisions log; add an entry whenever you make a call the code does not explain.
+- `docs/LISTENING-ROUNDS.md` is the listening-round protocol and the log of the founder's verdicts; read it before preparing or reporting a round.
+- `docs/research/10-feature-scope.md` is the scoped feature list (instrumentation, effects, UI, capability, workflow); read it before proposing a feature.
+- `research/week0/` holds the throwaway Python sound sketches the listening rounds are made from; `research/README.md` covers the evaluation harness.
 - `docs/research/09-re-evaluation.md` (November 2026) is the latest review of the whole project: what to keep, what to freeze, what comes next. `docs/research/05`–`08` are earlier adversarial reviews; `06` (engine), `07` (types and threading) and `08` (DSP recipes, licences) hold detail the plan refers to. Open sections on demand. `docs/research/00`–`04` are the original survey and are superseded. Research docs are expected to rot; the maintained rules are CLAUDE.md, MASTER-PLAN.md, LICENSES.md and DECISIONS.md.
 
 ## Hard rules

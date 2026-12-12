@@ -237,3 +237,37 @@ The calls, all research-lens choices for this take and open to change:
 - **Each section's level is pulled to within 6 dB of the median section's**, as a static gain per section, for listening; like the final loudness match it is not part of the sound and the product will not do it.
 - **`Section.fit`** is the take's audio over the section, time-stretched to the section with pitch kept, using Rubber Band through pedalboard (GPL, already in the register for research only). Palettes may use it as an exciter or modulator; the mouth reference plays it, so the founder can hear their own material in the same form.
 - **Lead rolls** for the single-palette pieces follow the round-3 verdict: formula, pulsar and prepared lead with roll 2, breath with roll 1 (its pad); beat sections alternate the lead and the other roll. One mixed piece takes each kind of section from the palette whose verdict suits it: beats from formula and pulsar in turn, hums from the breath pad, the whistle from prepared, the noise from chaos.
+
+## 2026-12-12: The docs are brought up to the code, and MASTER-PLAN v1.3 re-baselines after three rounds
+A Sonnet workflow updated the docs: one editor per doc, an adversarial verifier after each, and a final check that the docs agree with each other. Every number was traced to code, a scoreboard in `research/out/` or a DECISIONS entry. What it decided:
+- **`docs/design/core-types.md` follows the code.** Core and the render contract are frozen, so where the design panel's text and the code differed, the code won. Examples: `SeedTree::trigger_seeds` takes a `TriggerGroup` (already recorded above under "Trigger seeds key on role"); `Evidence` allows NaN in four columns; `Interpretation::validate` leaves the take and rate checks to `check_evidence` and `check_track`; `Project::alloc_id` returns `Result`. Items the doc specifies and the code lacks (quantise, `reattach_anchors`, `takedown-midi`, the render lens) are kept and marked "not yet implemented".
+- **The licence register covers the research Python dependencies.** numpy, scipy, matplotlib, mir_eval and the transitive packages in `research/uv.lock` were added, all research-only and never linked. The Rust transitive row was rechecked with `cargo metadata --offline`, and every crate offers a permissive option. unicode-ident carries Unicode-3.0 data terms, which are GPL-compatible but should be acknowledged if a binary is ever distributed.
+- **MASTER-PLAN v1.3.** The 2026-11-10 addendum asked for §2, §5 and §6 to be re-baselined once the founder had listened; he has judged three rounds.
+  - §5 now counts sessions, each ending in a file he can listen to, instead of weeks. Sessions 1 to 3 come from `docs/research/10-feature-scope.md`.
+  - The v1.2 week-4 gate is retired as written, since round 3 judged loops of one take with no Mouth amount and no dice. The gate now sits on the first Rust voice: a blind pool of the Rust render, the Python render and a control render, with a reason recorded for each verdict. The v1.2 pivots stand.
+  - Week 0 is marked done on round 3's evidence. Gate E1 stays as written and is marked partly met.
+  - Risks 12 to 15 are added: the trite loop, codec sheen, thresholds read off one take, and a Rust port losing the sound or bending the contract. Risk 11 names the founder's listening time.
+  - The hard rules, §1, §3, §7 and §8's architecture are unchanged.
+
+  This entry is the record of the revision. The founder can overrule any of it.
+
+## 2026-12-12: Listening rounds follow a written protocol
+After round 3 the founder said the blind page "was well-structured" and "a good way to consolidate feedback rounds". `docs/LISTENING-ROUNDS.md` now holds the protocol and a verdict log for every round. The protocol covers:
+- designer and reviewer agents, with measurement before anyone listens;
+- the blind page with a saved shuffle;
+- the scale (no, close, would use, plus the "couldn't make this another way" tick);
+- the copy-out format.
+
+Working rules, open to the founder's change:
+- **About six renders per round, one per idea,** picked with `diversity.py --pick`. A second roll goes in only when the reroll is what is being tested. Round 3 sent 13, and he tired of the beat by H.
+- **Pages are opened from disk.** They preload all their audio and work from `file://`; round 2's failure was a script that never parsed, not the scheme. If a page ever has to be served, the server must answer range requests. `python -m http.server` does not: it answers a `Range` request with 200 and the whole file.
+- **Round 3's letters are inferred, and logged as inferred.** "Low bitrate-style" on D is an open item until the sheen audit finds its cause.
+
+## 2026-12-12: The feature scope, and the calls it rests on
+`docs/research/10-feature-scope.md` scopes what comes after round 3 through five lenses: instruments and per-voice mangle, the app, engine capability, workflow and left field. Each lens had a Sonnet scout, and a Sonnet critic that tried to cut each proposal. The scope holds the ranked picks, the cuts and the reasons, three sessions of sequencing, and listening questions only the founder can answer. The calls:
+- **The next gains are in the shape of the piece, not another palette.** In order: a hum pad, seams between sections, one crossed section (hum as rhythm, beat as melody), a longest-run cap on any one beat, and a sheen audit for round 3's D.
+- **The first Rust voice is Formula 2, in `crates/drums`.** The v0.1 crate list stands. Tempo and swing reach it as static voice params, so the contract is unchanged. How a hit maps to MPE notes is decided before the port, so audio and `.mid` round-trip.
+- **The contract batch is gated, not dated.** The change to the render contract and core starts only when two things exist: a written list of contract bends from each of Formula and Pulsar, and the texture bed's note on the 50 ms silence reset. The likely content is hits that carry pitch, a section or energy lane, and a tail rule. It lands as one reviewed change with a `RENDER_CONTRACT_VERSION` bump.
+- **The sheen audit comes before any port of the prepared voice.**
+- **Verdicts become data** (planned, session 2). Each page writes a `manifest.json`, and verdicts live under `docs/verdicts/`, one JSON per round, with each letter mapping marked recorded or inferred. There is no automatic picker steered by verdicts: with 13 labels it would pull toward what he already likes, against left field.
+- **Thirteen proposals are cut**, each with its reason in §4 of the scope. Among them are live input, a learned timbre mapping, a formant choir and section repair. RAVE's official models are CC non-commercial: a listening reference at most, never shipped.

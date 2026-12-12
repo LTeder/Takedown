@@ -1,6 +1,6 @@
 # Status
 
-*2026-10-21, after the first unattended session (steps 1 to 6 of the kickoff list); updated 2026-11-09 with the founder's first take and review, and 2026-11-10 with the sound sketch and the re-evaluation, and 2026-12-12 with round 3 of the listening test. Newest first in "Next"; numbers are reproducible with `research/README.md`.*
+*2026-10-21, after the first unattended session (steps 1 to 6 of the kickoff list); updated 2026-11-09 (the founder's first take), 2026-11-10 (sound sketch, re-evaluation) and 2026-12-12 (analyser v2, round 3 verdicts, round 4 groundwork). Numbers are reproducible with `research/README.md`. The scoped feature list is in `docs/research/10-feature-scope.md`.*
 
 ## Done
 
@@ -12,8 +12,10 @@
 | 4 | DSP evidence: pYIN candidates, separate pitch and voicing Viterbi with an octave-jump penalty, A-weighted loudness, centroid (Hz and harmonic units), tilt, smoothed CPP, SuperFlux onsets with energy backtracking; conversion to core `Evidence` | `crates/evidence` |
 | 5 | `takedown analyze` (per-frame CSV plus onset candidates); `research/eval/score.py` scoring with mir_eval | `crates/cli`, `research/eval` |
 | 6 | GitHub Actions: fmt, clippy, build, test on macOS and Windows; weekly `cargo update` canary; toolchain pinned to the latest stable (1.100.1 since 2026-12-12) | `.github/workflows/ci.yml`, `rust-toolchain.toml` |
+| 7 | Analyser v2 (`ANALYZER_VERSION` 2): onsets found relative to the take's own floor, so they no longer depend on input gain; `evidence::floor::noise_floor_db` | `crates/evidence`, commit 269d6ad |
+| 8 | Week 0 sound research in throwaway Python, no Rust engine yet: sketch (round 1), loops (round 2), six ideas (round 3), the take as a piece (round 4, groundwork) | `research/week0/` |
 
-Tests: 164 test functions, most of them property tests at 128 to 256 cases (core 101, render contract 26, evidence 35, cli 2), including the four CLAUDE.md requires: exact sample-to-control mapping, block-size invariance, chunked equals monolithic, seed-tree independence. The render suite was mutation-checked against seven deliberate bugs; each was caught, and a 5,000-case soak passes. Two independent reviews followed the build, one of the evidence crate and one of the merged core and render code; their findings are fixed (a layered hit's seed depended on its sibling's timing, newer document versions were not refused, MIDI bindings were not validated, duplicate JSON keys collapsed silently, and smaller items), each recorded in DECISIONS.md. CI is green on macOS and Windows.
+Tests: 171 `#[test]` functions (core 102, render contract 26, evidence 41, cli 2; drums, midi and app have none). `cargo test --workspace -q` on 2026-12-12: 170 passed, 0 failed, 2 ignored (the exhaustive 2^32 f32 round-trip test and one doctest). Many are property tests, including the four CLAUDE.md requires: exact sample-to-control mapping, block-size invariance, chunked equals monolithic, seed-tree independence. The render suite was mutation-checked against seven deliberate bugs; each was caught, and a 5,000-case soak passes. Two independent reviews followed the build, one of the evidence crate and one of the merged core and render code; their findings are fixed (a layered hit's seed depended on its sibling's timing, newer document versions were not refused, MIDI bindings were not validated, duplicate JSON keys collapsed silently, and smaller items), each recorded in DECISIONS.md. CI was green on macOS and Windows at the first session; not re-checked for this page.
 
 ## Numbers
 
@@ -43,11 +45,11 @@ All from `takedown analyze` with default settings, scored by `research/eval/scor
 - Caveat: the post-max window, the backtracking rule, the default pick (60 ms refractory, a 25 dB rise needed within 100 ms of a kept onset) and the floor margin (45 dB, from a sweep of 20 to 50) were chosen while looking at AVP, so these numbers are optimistic. The first pass (plain SuperFlux settings, 15%-of-peak backtracking) scored 61.0; most of the gain came from fixing onsets that landed 20 to 40 ms late on two-part sounds.
 - Against gate E1 (onset F1 ≥ 0.9 on the golden set): on the line, on a dataset it was tuned on.
 
-**Cost:** a 10-minute 48 kHz take analyses in 8.3 s single-threaded with 306 MB peak RSS (budget 600 MB).
+**Cost:** a 10-minute 48 kHz take analysed in 8.3 s with 306 MB peak RSS (budget 600 MB), measured before analyser v2. v2 holds every frame's band magnitudes until the take ends, so memory has grown and the figure has not been re-measured.
 
 **Founder's first take** (2026-11-09; 179 s at 48 kHz on the MacBook mic in a small room with a ceiling fan running and a window open: beatbox, hums, a whistle and a passage of noise). Not scored, since there is no annotation; the founder listened to it against the click and pitch stems that `research/eval/listen.py` now makes.
 - **Hums: accurate by ear.** The pitch sine sounded like a heavily filtered copy of the voice; f0 follows glides with no octave errors in the hummed sections.
-- **Onsets: accurate in the beatbox passages,** with false positives in chaotic stretches (noise, irregular sounds, hums mixed in) and in very quiet ones. The founder's verdict: a good job that could be reined in a little, depending on use. Measured: 13 picked onsets peak less than 20 dB above the take's floor (39 under 25 dB). The 14 s of noise at the end got 90 onsets that peak almost as high as real hits (28 dB above the floor against 32) but rise less (mean 25 dB against 32) and are weaker (7% against 43% have SuperFlux strength over 5). A level floor would catch the quiet ones; the noise needs rise and strength, which evidence already stores.
+- **Onsets: accurate in the beatbox passages,** with false positives in chaotic stretches (noise, irregular sounds, hums mixed in) and in very quiet ones. The founder's verdict: a good job that could be reined in a little, depending on use. Measured under analyser v1: 13 picked onsets peak less than 20 dB above the take's floor (39 under 25 dB); a recount for the v2 change gave 14 under v1 and 12 under v2 (see Next). The 14 s of noise at the end got 90 onsets that peak almost as high as real hits (28 dB above the floor against 32) but rise less (mean 25 dB against 32) and are weaker (7% against 43% have SuperFlux strength over 5). A level floor would catch the quiet ones; the noise needs rise and strength, which evidence already stores.
 - **Voicing on a room tone.** A steady tone near 59 Hz, most likely the ceiling fan, is called voiced in pauses: 1,453 frames (7 s) below 62 Hz at a median loudness of -71 dB. Same root cause as voicing in noise above.
 - **Whistle:** tracked where it stays under the decoder's 1,100 Hz ceiling, unvoiced above it.
 
@@ -90,6 +92,30 @@ The founder's verdict on round 2: half usable, half "a bit thin, a bit trite", a
 
 Against round 2 on the same scale: mean pairwise distance 2.57 against 0.86, closest pair 0.42 against 0.12; every round-3 render's nearest neighbour is its own sibling roll, except formula 1, whose nearest is round-1 crushed. Rolls are now siblings (0.42 to 1.34 apart, against 0.12 to 0.26 before). Motion moved least (median 0.96 against 0.89): every idea still keeps the founder's groove underneath. Six samples, one per idea, chosen to keep the closest pair as far apart as possible (0.82): prepared 1, chirp 2, formula 1, chaos 2, breath 1, pulsar 1. Known: chaos 1 keeps a faint steady line near 800 Hz in its kicks; reroll variants that the page does not show (pulsar's and chirp's half-time) measured weak; retimed rolls' velocity and on-grid numbers are scored against the performed hit times, so they understate.
 
+**The founder's verdicts (2026-12-12),** on no / close / would use, with a flag for "couldn't make this another way":
+
+| verdict | renders |
+|---|---|
+| would use | Prepared 2, Formula 1, **Formula 2**\*, Breath 1, **Pulsar 2**\* |
+| close | Crushed 1, Prepared 1, Chirp 1, **Chirp 2**\*, **Chaos 2**\*, **Breath 2**\*, Pulsar 1 |
+| no | Chaos 1 |
+
+\* "couldn't make this another way". 13 renders were marked: 5 would use, 7 close, 1 no. Five renders carry the flag, all second rolls: Formula 2, Pulsar 2, Chirp 2, Chaos 2, Breath 2.
+
+His notes were written against blind letters A to M. The shuffle was not saved, so the letters can only be inferred: I is Chaos 1 (certain), E is Breath 1 (very likely), D is Prepared 2, K is Prepared 1 and A is Formula 1 (likely), B and L are Formula 2 and Pulsar 2 in unknown order, M is probably Chirp 2. The page now keeps a blind order across reloads (269d6ad), so this cannot recur. What the notes say:
+- E: the background pad is great; K's latter half has E's musicality.
+- D: "weirdly AI-generated" (low-bitrate sheen), though he likes its chimey, hand-percussive sound; K reminds him of D.
+- C: cool moments in its latter half. J is cool.
+- H: the similarities are back. He is tired of the beat and wants more abstract sections.
+- L is "more of what I'm talking about". M is cool but too scattered rhythmically.
+- Method: the blind listening test is a good way to consolidate feedback rounds.
+
+Read for the next round: abstract sections over one repeated loop; pads that read as musical; reinterpreted grooves over literal ones; not rhythmically scattered; no codec sheen. He wants to be surprised and said to take it into left field.
+
+## Round 4: the take as a piece (in progress)
+
+Round 3 looped two bars of a 179 s take, and the founder wanted abstract sections. Committed groundwork (8325056, with a DECISIONS entry): `research/week0/form.py` labels each 200 Hz frame of the take from the evidence as beat, hum, whistle, noise or gap, joins the labels into sections, and gives each whole bars at the performed tempo (`--bars` defaults to 36; the founder's take comes to 41 bars, 90 s, about two thirds abstract; beat sections at half weight, at least 4 bars and even). Beat sections get their own pattern and fill. Abstract sections carry the sung notes, pitch contour, level above the floor, hits and the take's audio time-stretched to fit, and a palette renders them with `render_section`. `research/week0/sections.py` measures a piece section by section, including whether a render follows the sung notes (the founder's own hums score 0.34 to 0.43). The thresholds were read off this one take. No round 4 render has been listened to and none is described here.
+
 ## Assumptions
 
 Every assumption is a dated entry in `docs/DECISIONS.md`. The ones most worth a look:
@@ -102,10 +128,11 @@ Every assumption is a dated entry in `docs/DECISIONS.md`. The ones most worth a 
 
 Reordered on 2026-11-10 after the re-evaluation (`docs/research/09-re-evaluation.md`). Sound first; `core` is frozen until something uses it.
 
-1. **The founder listens to round 3** (the page above; round 2's page works now too) and marks each render. Rounds 1 and 2 are done: round 1 lacked musicality and rhythm (crushed best tonally); round 2 was half usable, half thin or trite, and too alike. Whatever excites seeds the next round and, later, the Rust voices; round 3's sibling rolls are also the first test of what a reroll should do.
+1. ~~**The founder listens to round 3** and marks each render.~~ Done 2026-12-12 (verdicts above). Next listening is round 4, the take as a piece; what excites seeds the Rust voices, and round 3's sibling rolls are the first test of what a reroll should do.
 2. ~~**Fix the gain-dependent onset detector** and add a noise-floor primitive.~~ Done 2026-12-12 (analyser v2): onsets no longer depend on gain, a take that starts in room tone gets no onset at 0, and `floor::noise_floor_db` gives the level above the take's floor (`above_floor_db` in `cli analyze` frames). Still open from this item: the fan tone called voiced (a voicing question, not an onset one) and the quiet-stretch onsets, which the fix alone barely moves (14 to 12 picks under 20 dB above the floor) and which are the lens's to drop.
-3. **Iterate the sketch by ear:** a texture voice for breath and noise (the noise passage is material, not error), continuous mapping in place of hard roles, more of the mouth as exciter. Compare Plaits blind against purpose-built voices before depending on it.
+3. **Iterate the sketch by ear (open; round 4 starts it):** a texture voice for breath and noise (the noise passage is material, not error), continuous mapping in place of hard roles, more of the mouth as exciter. Compare Plaits blind against purpose-built voices before depending on it.
 4. **Port what wins to Rust** behind the render contract, with a thin lens and `cli render`. Let that slice reshape `HitEvent` and the sliders; add the session glue (mix, play, stems per role) then. The drums crate grows out of this, not ahead of it.
 5. **Re-baseline MASTER-PLAN** after the verdict: dates, a week-4 gate with a control condition and recorded reasons, a risk register that names the founder's listening time.
 6. **Golden set, reordered.** Record the raw material when convenient (three input levels, a throat-bass item, two seconds of room tone first); annotate only what a decision needs.
 7. **Smaller items.** The confirmed defects in 09 (edit edge cases, hit-cache validation, evidence cache key, `score.py --threshold`); patch `core-types.md` where the code departs from it; decide the live monitor's causal path before the lens depends on offline shapes. (Toolchain: on 1.100.1 since 2026-12-12; bump again when 1.101 ships.)
+8. **Features.** The scoped list (instrumentation and effects, UI, capability, workflow) is in `docs/research/10-feature-scope.md`.

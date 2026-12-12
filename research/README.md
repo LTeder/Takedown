@@ -32,7 +32,10 @@ cargo build --release -p takedown-cli
 cd research
 uv run python eval/score.py vocadito   # pitch: RPA, RCA, voicing recall, false alarm, OA
 uv run python eval/score.py avp        # onsets: F1/P/R at ±25 and ±50 ms, recall by hit label
+uv run python eval/score.py avp --gain-db -20   # the same, on copies of every file scaled by -20 dB
 ```
+
+Both batch modes take `--bin` (default `target/release/takedown`). `--gain-db G` writes the scaled copies as 32-bit float, so nothing is quantised, and puts the output under `out/avp<G>dB/` (for example `out/avp-20dB/`). Onsets are found relative to the take's own noise floor (`evidence::floor`, `ANALYZER_VERSION` 2), so scores should not move with input gain; this is the check. Numbers: `docs/STATUS.md`.
 
 Each batch mode runs `takedown analyze` on every file, writes the CSVs under `out/<dataset>/csv/` (gitignored) and a scoreboard (`scoreboard.json`, `scoreboard.md`) under `out/<dataset>/`. Single files:
 
@@ -49,14 +52,14 @@ Pitch follows the MIREX convention: frames the decoder calls unvoiced still repo
 cargo build --release -p takedown-cli
 cd research
 uv run python week0/render.py TAKE.wav
-open out/week0/TAKE/index.html
+open out/week0/TAKE/index.html    # see "Opening a listening page" below
 ```
 
-`week0/render.py` plays a take through three palettes synthesised in `week0/sketch.py` (rubber, crushed, struck), three dice rolls each, and writes them with a listening page to `out/week0/<take>/`. It is throwaway Python: the first sound in the project, built to find out whether sounds designed here and driven by a mouth are exciting before the Rust engine exists. Both files' docstrings say how a take becomes hits and a phrase, and what each voice is.
+`week0/render.py` plays a take through three palettes synthesised in `week0/sketch.py` (rubber, crushed, struck), three dice rolls each (`--rolls`, `--palettes`, `--out`, `--bin`), and writes them with a listening page to `out/week0/<take>/`. It is throwaway Python: the first sound in the project, built to find out whether sounds designed here and driven by a mouth are exciting before the Rust engine exists. Both files' docstrings say how a take becomes hits and a phrase, and what each voice is.
 
-**Listening.** Open `index.html` from disk. One transport plays the take or any render; click a row or press its number to switch without losing your place, space to play and pause, arrows to skip. "Blind" hides the names and shuffles the order. Mark each render (would use, close, no), tick the ones you could not have made another way, write notes, and "Copy verdict" gives text to paste back. One row is a control: the same hit times with every hit's loudness, brightness, length and role swapped for another hit's. If the control sounds as good as the real render, the performance is not coming through.
+**Listening.** Open `index.html` (see "Opening a listening page"). One transport plays the take or any render; click a row or press its number to switch without losing your place, space to play and pause, arrows to skip. "Blind" hides the names and shuffles the order. Mark each render (would use, close, no), tick the ones you could not have made another way, write notes, and "Copy verdict" gives text to paste back. One row is a control: the same hit times with every hit's loudness, brightness, length and role swapped for another hit's. If the control sounds as good as the real render, the performance is not coming through.
 
-**What it is not.** No bus effects, mono, and levels matched to -16 LUFS for fair comparison; judge it in a session with your usual master chain as well. Roles (kick, snare, hat) are guessed without teaching and are right about 61% of the time on AVP, though 92% of kicks are found.
+**What it is not.** No bus effects, mono, and levels matched to -16 LUFS for fair comparison; judge it in a session with your usual master chain as well. Roles (kick, snare, hat) are guessed without teaching, so some are wrong; `docs/STATUS.md` has the accuracy against AVP.
 
 **The decision.** If nothing excites you, the plan says stop. If something does, say what: which stretch, which palette, what made it work.
 
@@ -68,7 +71,7 @@ uv run python week0/loop.py TAKE.wav --palettes crushed westcoast --rolls 3
 uv run python week0/measure.py out/week0/TAKE-loop   # numbers per render, since Claude cannot listen
 ```
 
-`week0/loop.py` finds the tempo and swing of the beatboxed stretches, takes the tightest two bars as the pattern and another two as a fill, names the snare by what lands on beats 2 and 4, turns the most melodic hummed phrase into a bassline in its key that plucks on the kicks, and renders 8 bars through each palette, next to your own sounds re-sequenced into the same loop. Palettes are the three round-1 ones in `week0/sketch.py` plus one module per palette in `week0/palettes/`; a palette can also render the whole loop itself (pattern transformations, plugin hosting). `week0/measure.py` explains its columns in its docstring: they catch broken, smeared or performance-deaf renders, and say nothing about whether a render sounds good.
+`week0/loop.py` finds the tempo and swing of the beatboxed stretches, takes the tightest two bars as the pattern and another two as a fill, names the snare by what lands on beats 2 and 4, turns the most melodic hummed phrase into a bassline in its key that plucks on the kicks, and renders 8 bars (`--bars` 4, 8 or 16) through each palette, next to your own sounds re-sequenced into the same loop. Palettes are the three round-1 ones in `week0/sketch.py` plus one module per palette in `week0/palettes/`; a palette can also render the whole loop itself (pattern transformations, plugin hosting). `week0/measure.py` explains its columns in its docstring: they catch broken, smeared or performance-deaf renders, and say nothing about whether a render sounds good.
 
 **Round 3: six ideas.** The founder heard round 2's renders as too similar; measured, they differed in timbre but shared one pattern, one groove and one bass, so their motion was nearly identical. Round 3's palettes each bring their own sound world and their own way of using the take: `prepared` (prepared-piano strings struck by the mouth hits), `chirp` (dispersion: allpass chains and spring resonators), `formula` (bytebeat on the 16th grid), `chaos` (feedback networks, half-time), `breath` (the take's own breath and room noise as a tuned bed), `pulsar` (pulse trains sweeping from roll into pitch). Each one's second roll is a sibling with a different relationship to the groove, not a nudge of the first.
 
@@ -80,7 +83,7 @@ uv run python week0/diversity.py out/week0/TAKE-loop out/week0/TAKE-r3 --skip mo
 
 `week0/diversity.py` measures how unlike each other a set of renders is, by timbre (MFCC Gaussians, Mandel and Ellis 2005) and motion (fluctuation patterns, Pampalk 2006), and picks the subset most unlike each other; its docstring explains the scale. Loops now wrap: tails past the last bar ring into the first on repeat.
 
-**Round 4: the take as a piece.** The founder, on round 3: "I'm getting tired of this beat and wish there were some more abstract sections." The take is a suite (beatboxing, hums, a whistle, a noise passage), so round 4 renders all of it, compressed to about 40 bars at the performed tempo. Each beat section brings its own pattern from that part of the take, and the hums, whistle and noise become abstract sections in each palette's world (`render_section` in the palette).
+**Round 4: the take as a piece.** The founder, on round 3: "I'm getting tired of this beat and wish there were some more abstract sections." The take is a suite (beatboxing, hums, a whistle, a noise passage), so round 4 renders all of it, compressed to about 36 bars (`--bars`, default 36; this take comes to 41) at the performed tempo. Each beat section brings its own pattern from that part of the take, and the hums, whistle and noise become abstract sections in each palette's world (`render_section` in the palette).
 
 ```bash
 uv run python week0/form.py TAKE.wav --palettes formula:2 pulsar:2 prepared:2 breath:1 \
@@ -88,9 +91,15 @@ uv run python week0/form.py TAKE.wav --palettes formula:2 pulsar:2 prepared:2 br
 uv run python week0/sections.py out/week0/TAKE-form/form.pkl out/week0/TAKE-form/mouth.wav out/week0/TAKE-form/formula.wav --png look.png
 ```
 
-`week0/form.py` labels every frame of the take (beat, hum, whistle, noise, gap) from the evidence, joins the labels into sections, gives each section whole bars, and builds what each needs; its docstring has the rules and thresholds. `--from-form` reuses a saved form, `--only` renders some kinds of section and leaves the rest silent. `week0/sections.py` measures a piece section by section (level, balance, events per second, whether the render follows the sung notes) and draws each section with the notes on top.
+`week0/form.py` labels every frame of the take (beat, hum, whistle, noise, gap) from the evidence, joins the labels into sections, gives each section whole bars, and builds what each needs; its docstring has the rules and thresholds. `--from-form` reuses the saved `form.pkl`, `--only` renders some kinds of section (`beat`, `hum`, `whistle`, `noise`) and leaves the rest silent. `--palettes NAME[:LEAD]` makes one piece per palette; `--piece "NAME=KIND:PAL[:ROLL][/PAL[:ROLL]];..."` names a palette and roll for each kind of section. It writes `<piece>.wav`, `mouth.wav` (your own material in the same form), `form.pkl`, `form.json`, `piece_loop.pkl` and `index.html` to `out/week0/<take>-form/`. `week0/sections.py` measures a piece section by section (level, balance, events per second, whether the render follows the sung notes) and draws each section with the notes on top; `--kinds hum whistle noise` limits it to those kinds.
 
-`week0/precheck.py` is the earlier version of this test: it writes drum MIDI and MPE for your own synths instead of audio (`fills` and `hums` subcommands; teach takes with `--kick --snare --hat` raise role accuracy to about 73%). It still works and nothing depends on it.
+`week0/precheck.py` is the earlier version of this test: it writes drum MIDI and MPE for your own synths instead of audio (`fills` and `hums` subcommands; teach takes with `--kick --snare --hat` raise role accuracy to about 73%, per `docs/DECISIONS.md` 2026-11-09). It still works and nothing depends on it.
+
+## Opening a listening page
+
+Every page (`index.html` from `render.py`, `loop.py` and `form.py`) loads all its audio at once (`preload = "auto"`) and `render.py` says to open it from disk, so `open out/week0/TAKE/index.html` is the tested route here; switching and seeking work that way. Nothing in the repo starts a web server.
+
+If a page has to be served (another machine, a phone, a browser that refuses `file://` audio), the server must answer HTTP range requests, or seeking in the audio breaks. Python's `python -m http.server` does not: tested here with Python 3.13, it answers a `Range` request with the whole file and status 200. Use a server that supports ranges (for example `npx serve` or `caddy file-server`; not tested here) and point it at `research/out/`.
 
 ## Listening check
 
@@ -98,6 +107,6 @@ uv run python week0/sections.py out/week0/TAKE-form/form.pkl out/week0/TAKE-form
 uv run python eval/listen.py TAKE.wav --zoom 55:61 --zoom 118:128
 ```
 
-For takes with no annotation, such as the founder's own. Runs `takedown analyze` and writes to `out/listen/<take>/` a plot (`check.png`: picked onsets over the waveform and the decoded pitch, for the whole take and each `--zoom START:END` in seconds) and two stems with the take's length and rate: `onset-clicks.wav` (a blip per picked onset) and `pitch-sine.wav` (a sine on the voiced f0). Put both under the take at the start of a Reaper project and listen for clicks with no hit, hits with no click, and a sine that jumps or sounds where nothing is sung.
+For takes with no annotation, such as the founder's own. Runs `takedown analyze` and writes to `out/listen/<take>/` (`--out` changes it; `--bin` picks the CLI) `frames.csv`, `onsets.csv`, a plot (`check.png`: picked onsets over the waveform and the decoded pitch, for the whole take and each `--zoom START:END` in seconds) and two stems with the take's length and rate: `onset-clicks.wav` (a blip per picked onset) and `pitch-sine.wav` (a sine on the voiced f0). Put both under the take at the start of a Reaper project and listen for clicks with no hit, hits with no click, and a sine that jumps or sounds where nothing is sung.
 
 The local-only sets from `docs/research/08` §7 (MIR-1K, MDB-stem-synth, MedleyDB-Pitch) are not fetched: their licences rule out redistribution and CI.

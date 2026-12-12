@@ -1,6 +1,6 @@
 # Core types: v0.1 design
 
-*2026-10-21. Output of the step-3 design panel: three attempts at MASTER-PLAN §4.1 under §3 (renderer lens A, round-trip lens B, persistence lens C), three adversarial judges, one synthesis. The implementer follows this document in one pass. MASTER-PLAN wins on conflict, except for the deviations listed in §7, each of which also goes in DECISIONS.md. The attempts and judge reports are not kept in the repository.*
+*2026-10-21; reconciled with the code 2026-12-12. Output of the step-3 design panel: three attempts at MASTER-PLAN §4.1 under §3 (renderer lens A, round-trip lens B, persistence lens C), three adversarial judges, one synthesis. The implementer follows this document in one pass. MASTER-PLAN wins on conflict, except for the deviations listed in §7, each of which also goes in DECISIONS.md. The attempts and judge reports are not kept in the repository. Core and the render contract are frozen, so where the code and this document differ, the code is the reference; sections 2.1 to 2.15 show the code's names and signatures, and anything the code lacks is marked "not yet implemented".*
 
 ---
 
@@ -14,7 +14,7 @@
 
 B's render majors would have needed its backend trait replaced wholesale by A's driver. C needed both other designs.
 
-The result takes A's time base, render contract and seed tree, B's ControlTrack shape, MIDI projection and edit semantics, and C's keys, evidence cache, migrations and render slots. A's live-playback machinery (seek, track swap, latency reporting) is deferred to the plugin. The render contract lives in `takedown-render::contract`, where MASTER-PLAN §4.3 puts it.
+The result takes A's time base, render contract and seed tree, B's ControlTrack shape, MIDI projection and edit semantics, and C's keys, evidence cache, migrations and render slots. A's live-playback machinery (seek, track swap, latency reporting) is deferred to the plugin. The render contract lives in `takedown-render::contract`, where MASTER-PLAN §4.3 puts it. `takedown-render` has no other module yet: the lens, conditioning, mod matrix, mangle chain and voices are not yet implemented.
 
 | Attempt | Fatal | Major: J1 render / J2 round trip / J3 persistence | Distinct majors | Cost to close |
 |---|---|---|---|---|
@@ -30,12 +30,12 @@ The result takes A's time base, render contract and seed tree, B's ControlTrack 
 
 | Crate::module | Holds |
 |---|---|
-| `takedown-core::{time, ids, key, seed, params}` | time base, identities, canonical key encoding, seed tree and noise, typed parameters |
+| `takedown-core::{time, ids, key, seed, params, strict}` | time base, identities, canonical key encoding, seed tree and noise, typed parameters, strict map and set decoding (a repeated key or element is an error) |
 | `takedown-core::{take, evidence, hit}` | Take and its hasher, Evidence and the `.tkev` container, HitSet, teach labels |
 | `takedown-core::{control, views, musical, canonical}` | ControlTrack, NoteView and HitView, TimeMap, the MPE lattice and `quantise` |
 | `takedown-core::{edit, lens, interp, layer, project, migrate}` | edits and their application, LensSettings, Interpretation, Layer and render keys, Project, migrations |
 | `takedown-render::contract` | `RenderBackend`, `BoundTrack`, segment plan, driver, `render_offline`, `testkit` (cargo feature) |
-| `takedown-midi` | SMF bytes and the MPE codec (`encode`, `decode`); depends on core only |
+| `takedown-midi` | SMF bytes and the MPE codec (`encode`, `decode`); depends on core only. Not yet implemented: the crate holds a doc comment only |
 
 `render::contract` imports nothing from the rest of `render`. It can therefore become its own crate when `infer` or `plugin` needs the trait without Plaits.
 
@@ -46,9 +46,9 @@ Dependencies, added to `[workspace.dependencies]`:
 | serde 1 | derive | core | every persisted type |
 | serde_json 1 | **float_roundtrip** | core | `project.json`, container headers and imported tracks. Without the feature about 13% of f64 values in [0, 300) do not survive text; with it none fail (judge 3). Declared once for the workspace so feature unification cannot lose it |
 | blake3 1 | | core | take ids, keys, content hashes, seed derivation; already in the plan's stack |
-| proptest 1 | | dev, core and render | property tests |
+| proptest 1 | | dev for core; for render, optional behind the `testkit` feature and a dev-dependency | property tests |
 
-No uuid, rand or chrono. Ids are project counters, seed roots and project ids come from `app`, and timestamps are strings. `core` is `#![forbid(unsafe_code)]`. The only `unsafe` is testkit's counting allocator, with a comment.
+No uuid, rand or chrono. Ids are project counters, seed roots and project ids come from `app`, and timestamps are strings. `core` is `#![forbid(unsafe_code)]`. The only `unsafe` is testkit's counting allocator, with a comment and `#[allow(unsafe_code)]`.
 
 ### 2.1 `core::time`
 
@@ -74,6 +74,14 @@ impl SampleRate {
 #[serde(transparent)] pub struct RenderPos(pub u64);
 /// Half-open [start, end) with start <= end. Serialised as [start, end].
 pub struct TimelineSpan { start: TimelinePos, end: TimelinePos }
+impl TimelineSpan {
+    pub const fn new(start: TimelinePos, end: TimelinePos) -> Option<Self>;   // None when start > end
+    pub const fn start(self) -> TimelinePos;
+    pub const fn end(self) -> TimelinePos;
+    pub const fn len(self) -> u64;
+    pub const fn is_empty(self) -> bool;
+    pub const fn contains(self, pos: TimelinePos) -> bool;
+}
 
 // All arithmetic is u128 and saturates at u64::MAX; nothing panics.
 pub fn control_index(pos: u64, rate: SampleRate) -> (u64, u32);    // (frame, rem): frame*rate + rem == pos*200, rem < rate
@@ -103,8 +111,12 @@ impl ControlClock {
 /// A blake3 digest, serialised as 64 lowercase hex characters.
 pub struct Hash32(pub [u8; 32]);
 
-// Typed newtypes over Hash32 that cannot be swapped for one another. Each kind
-// hashes under its own blake3 derive_key context "takedown 2026-10 <kind> v1".
+// Typed newtypes over Hash32 that cannot be swapped for one another. Each exposes
+// from_hash and hash32. Each kind hashes under its own blake3 derive_key context
+// in `ids::context`, "takedown 2026-10 <kind> v1" (for example take-pcm, evidence,
+// hit-set, teach-set, interp, render, control, palette, wav, midi-file; the
+// evidence content hash, the .tkev frame hash and the hit-set content hash have
+// their own). The seed context is "takedown 2026 seed-derive v1". All are frozen.
 pub struct TakeId(Hash32);      // TakeHasher over framed PCM (2.4)
 pub struct EvidenceKey(Hash32); // key of (take, Provenance): what was asked for
 pub struct HitSetKey(Hash32);   // key of (evidence key, classifier stamp, teach set)
@@ -112,9 +124,9 @@ pub struct TeachSetId(Hash32);  // key of the teach labels
 pub struct InterpKey(Hash32);   // key of an Interpretation's render-relevant content (2.12)
 pub struct RenderKey(Hash32);   // key of RenderInputs (2.13)
 pub struct ControlId(Hash32);   // content of an imported ControlTrack (raw framing)
-pub struct PaletteId(Hash32);   // bytes of palettes/<id>.json as snapshotted
-pub struct WavId(Hash32);       // bytes of renders/<id>.wav
-pub struct MidiFileId(Hash32);  // bytes of midi/<id>.mid
+pub struct PaletteId(Hash32);   // bytes of palettes/<id>.json as snapshotted; PaletteId::of_bytes
+pub struct WavId(Hash32);       // bytes of renders/<id>.wav; WavId::of_bytes
+pub struct MidiFileId(Hash32);  // bytes of midi/<id>.mid; MidiFileId::of_bytes
 pub struct ProjectId(Hash32);   // supplied by app at creation
 
 /// Local identities. All come from one counter, Project::alloc_id, and are never
@@ -131,9 +143,13 @@ pub trait KeyHash { fn write_key(&self, w: &mut KeyWriter) -> Result<(), KeyErro
 pub enum KeyError { NonFinite, DuplicateKey }
 pub enum KeyKind { Evidence, HitSet, TeachSet, Interp, Render }
 pub fn key_of<T: KeyHash + ?Sized>(kind: KeyKind, v: &T) -> Result<Hash32, KeyError>;
+/// Raw-framing hasher for content hashes (what was produced, as opposed to what was asked for).
+/// u8 to u64, i64, f32, f64, count, bytes, str and f32s, under a derive_key context.
+pub struct RawHasher(..);
 
 pub struct KeyWriter { buf: Vec<u8> }
 impl KeyWriter {
+    pub fn encode<T: KeyHash + ?Sized>(v: &T) -> Result<Vec<u8>, KeyError>;
     pub fn int(&mut self, v: i128);                          // tag 0x01, 16 bytes LE: every integer width encodes alike
     pub fn f32(&mut self, v: f32) -> Result<(), KeyError>;   // 0x02, bits; -0.0 as +0.0; NaN or infinity is NonFinite
     pub fn bool(&mut self, v: bool);                         // 0x03
@@ -197,9 +213,14 @@ impl SeedTree {
     pub fn roll_unlocked(&mut self);
     pub fn roll_region(&mut self, a: Aspect, span: TimelineSpan);
     pub fn voice_seeds(&self, voice: &str) -> VoiceSeeds;          // aspect(Body | Mangle).derive(voice, 0); never folds region rolls
-    /// aspect_at(Body | Mangle, anchor).derive(voice, 0).derive(lane label, anchor).derive("ordinal", ordinal)
-    pub fn trigger_seeds(&self, voice: &str, lane: Lane, anchor: TimelinePos, ordinal: u32) -> VoiceSeeds;
+    /// aspect_at(Body | Mangle, anchor).derive(voice, 0).derive(lane label, anchor)
+    ///   [.derive(role name, 0) for a hit].derive("ordinal", ordinal)   // lane labels "lane/phrase", "lane/hits"
+    pub fn trigger_seeds(&self, voice: &str, group: TriggerGroup<'_>, anchor: TimelinePos, ordinal: u32) -> VoiceSeeds;
+    pub fn new(root: Seed) -> Self;                                // no rolls, locks or regions
+    pub fn validate(&self) -> Result<(), SeedError>;               // no zero roll, no zero region roll, regions strictly ordered
 }
+/// The events a trigger's ordinal counts among at one anchor: the phrase lane, or the hits of one role.
+pub enum TriggerGroup<'a> { Phrase, Role(&'a RoleName) }   // .lane() gives Lane::Phrase or Lane::Hits
 /// What a backend receives at reset and with each trigger.
 #[derive(Clone, Copy)]
 pub struct VoiceSeeds { pub body: Seed, pub mangle: Seed }
@@ -207,16 +228,17 @@ pub struct VoiceSeeds { pub body: Seed, pub mangle: Seed }
 
 - **Aspect independence.** Rolling one aspect changes only that aspect's seeds. A lock just means "this counter does not move" (principle 6).
 - **Region rolls stay local.** A region roll folds only into the per-event seeds of events whose anchor lies inside it. Voice seeds never see region rolls, so a roll cannot reach an event anchored outside its region, however segments merge.
-- **Ordinal.** `ordinal` counts the earlier events with the same (lane, anchor) in canonical order. A layered kick and sub from one onset therefore get uncorrelated noise.
+- **Ordinal.** `ordinal` counts the earlier events of the same group (the phrase lane, or one hit role) at the same anchor in canonical order, whether or not they are routed to this voice. A hit's role is part of its seed derivation, so a layered kick and sub from one onset get uncorrelated noise, and moving a hit never re-rolls a sibling of another role.
 - **Lens seeds.** The lens derives its own seeds the same way, through `aspect_at(a, anchor)`, for TimingFeel, MouthAmount and PitchReading.
 
 ### 2.4 `core::take`
 
 ```rust
-/// Hashes under domain "takedown/take-pcm/v1": rate (u32), channels (u16), "f32le",
+/// Hashes under the derive_key context `ids::context::TAKE_PCM` ("takedown 2026-10 take-pcm v1"): rate (u32), channels (u16), "f32le",
 /// every sample's bits (LE), then the frame count at finish. The disk-writer thread
 /// feeds it during capture, and chunking cannot change the id. NaN or infinity
-/// means a capture bug and is rejected.
+/// means a capture bug and is rejected; the hasher then refuses every later call.
+/// A sample count that is not a whole number of frames is `TakeError::PartialFrame`.
 pub struct TakeHasher { .. }
 impl TakeHasher {
     pub fn new(rate: SampleRate, channels: u16) -> Self;
@@ -262,33 +284,42 @@ pub struct EvidenceHeader { pub key: EvidenceKey, pub take: TakeId, pub take_rat
 pub struct Evidence { header: EvidenceHeader, n_frames: usize, columns: Vec<(Column, Vec<f32>)>, onsets: Vec<OnsetCandidate> }
 impl Evidence {
     /// Invariants: n_frames == frames_covering(take_frames, take_rate); every column has
-    /// n_frames values; columns are unique and in Column order; all values are finite;
-    /// onsets are sorted and inside the take; header.key == provenance.key(take).
+    /// n_frames values; columns are unique and in Column order; values are finite, except
+    /// that NaN means "undefined" in four columns (see below) and is rewritten to
+    /// CANONICAL_NAN_BITS (0x7FC0_0000); onsets are finite, sorted and inside the take;
+    /// header.key == provenance.key(take).
     pub fn new(header: EvidenceHeader, columns: Vec<(Column, Vec<f32>)>, onsets: Vec<OnsetCandidate>) -> Result<Self, EvidenceError>;
-    pub fn column(&self, c: Column) -> Option<&[f32]>;   // an analyser may omit columns (analyser v1 has no vowel or class hints)
+    pub fn header(&self) -> &EvidenceHeader;
+    pub fn n_frames(&self) -> usize;
+    pub fn columns(&self) -> impl Iterator<Item = Column> + '_;
+    pub fn column(&self, c: Column) -> Option<&[f32]>;   // an analyser may omit columns (the running analyser writes no vowel or class columns)
     pub fn onsets(&self) -> &[OnsetCandidate];
     pub fn content_hash(&self) -> Hash32;                 // raw framing of n_frames, column bits and onsets: what was produced
     pub fn to_container(&self) -> Vec<u8>;
     pub fn from_container(bytes: &[u8], expected: EvidenceKey) -> Result<Self, EvidenceError>;
 }
 pub const CONTAINER_VERSION: u32 = 1;
+pub const CANONICAL_NAN_BITS: u32 = 0x7FC0_0000;
+impl Column { pub const ALL: [Column; 19]; pub const fn name(self) -> &'static str; pub const fn allows_nan(self) -> bool; }
 pub enum EvidenceResolution { UseCached, RecomputeSame, NeedsUpgrade { pinned: EvidenceKey, available: EvidenceKey } }
 pub fn resolve_evidence(pinned: EvidenceKey, cache_has_pinned: bool, take: TakeId, running: &Provenance) -> Result<EvidenceResolution, KeyError>;
 ```
 
-- **Container `.tkev`.** Layout: `"TKEV"`, version (u32), header length (u32), header JSON (evidence header, n_frames, column names, n_onsets, content hash), the columns as f32 LE in Column order, the onsets as (u64, f32, f32) LE, then a blake3 hash of everything before. It is about 8.7 MB and 30 ms for a 10-minute take.
+- **NaN means "undefined" in four columns** (a deviation from the design panel's all-finite rule, decided by the lead): `CentroidHz` and `CppDb` on a frame with no spectral energy, `BrightnessHarm` on a frame with no pitch candidate, `TiltDbOct` on a frame with no pitch candidate or no spectral energy. Every other column and every onset field must be finite, and an infinity is refused everywhere. `Evidence::new` rewrites every NaN to one bit pattern, so the content hash, the container bytes and equality (which is bitwise) are deterministic.
+- **Container `.tkev`.** Layout: `"TKEV"`, version (u32), header length (u32), header JSON (evidence header, n_frames, column names, n_onsets, content hash), the columns as f32 LE in Column order, the onsets as (u64, f32, f32) LE, then a blake3 frame hash (context `tkev-frame`) of everything before. Columns take 4 bytes per frame: a 10-minute take is 120,000 frames, so all 19 columns would be about 9.1 MB and the 13 the running analyser writes about 6.2 MB. The 30 ms read time in the design panel's estimate was never measured here.
 - **Decoding checks:** the frame hash, the magic, the version, the legal length, finiteness, onset order and the content hash. It also checks that the stored key equals `expected`, so a file is never a silent substitute. A failed or old container counts as a cache miss.
 - **Reuse rule.** This is the whole of "never silently recompute under a new model":
   - pinned key in the cache: load it;
   - not cached, but the running analyser's provenance hashes to the pinned key: recompute without asking;
   - otherwise: `NeedsUpgrade`, the UI asks, and layers keep their WAVs.
-- **Fit with the evidence crate.** The crate's `Analysis` converts into this type. Its frames are centred on `floor(k·rate/200)`, at most one sample from `frame_start`; that offset is analyser detail.
+- **Fit with the evidence crate.** `takedown_evidence::store::to_evidence(&Analysis, TakeId)` converts the crate's `Analysis` into this type, and `store::provenance()` builds its `Provenance` (`ANALYZER_ID` "takedown-evidence-dsp", `ANALYZER_VERSION` 2). Its frames are centred on `floor(k·rate/200)`, at most one sample from `frame_start`; that offset is analyser detail.
 
 ### 2.6 `core::hit`
 
 ```rust
-/// [a-z0-9_]{1,32}; app turns user names into this form. Roles persist by name, never by index.
-#[serde(try_from = "String")] pub struct RoleName(String);
+/// [a-z0-9_]{1,32} (MAX_ROLE_NAME_LEN = 32); app turns user names into this form. Roles persist by name, never by index.
+#[serde(try_from = "String", into = "String")] pub struct RoleName(String);
+impl RoleName { pub fn new(s: &str) -> Result<Self, RoleNameError>; pub fn as_str(&self) -> &str; }
 pub struct ClassifierStamp { pub id: String, pub version: u32, pub params: Params }
 /// drums output: observations plus soft class scores.
 pub struct Hit {
@@ -299,13 +330,19 @@ pub struct Hit {
     pub decay_db_per_s: f32,
     pub scores: Vec<f32>,     // aligned with HitSet.roles
 }
-pub struct HitSet { pub key: HitSetKey, pub roles: Vec<RoleName>, pub hits: Vec<Hit> }   // cache/hits/<key>.json
+pub struct HitSet { pub key: HitSetKey, pub roles: Vec<RoleName>, pub hits: Vec<Hit> }   // cache/hits/<key>.json, inside a HitCacheFile
+/// The cache file: { container_version, set }. A missing or different container_version
+/// (HIT_CACHE_VERSION = 1) or another key is a cache miss (HitCacheError).
+pub struct HitCacheFile { pub container_version: u32, pub set: HitSet }
+impl HitCacheFile { pub fn new(set: HitSet) -> Self; pub fn to_json(&self) -> Vec<u8>; pub fn from_json(bytes: &[u8], expected: HitSetKey) -> Result<HitSet, HitCacheError>; }
 impl HitSet { pub fn content_hash(&self) -> Hash32; }   // raw framing
 pub fn hit_set_key(evidence: EvidenceKey, classifier: &ClassifierStamp, teach: Option<TeachSetId>) -> Result<HitSetKey, KeyError>;
 /// A teach label is a time, not a feature vector, so a feature-extractor change keeps every label.
 pub struct TeachLabel { pub take: TakeId, pub at: TimelinePos, pub role: RoleName }
-pub struct TeachSet { pub labels: Vec<TeachLabel> }   // teach/<id>.json, durable
-/// Selects the nearest anchor within tol samples (timeline rate); a tie goes to the earlier one.
+pub struct TeachSet { pub labels: Vec<TeachLabel> }   // teach/<id>.json, durable; TeachSet::id() gives the TeachSetId
+/// teach/<id>.json as written: { schema_version, set }. TEACH_SCHEMA_VERSION = 1, TEACH_STEPS empty.
+pub struct TeachFile { pub schema_version: u32, pub set: TeachSet }
+/// Selects the nearest anchor within tol samples (timeline rate); a tie goes to the earlier position, then the lower index.
 pub struct HitAnchor { pub at: TimelinePos, pub tol: u32 }
 impl HitAnchor { pub fn resolve(&self, anchors: &[TimelinePos]) -> Option<usize>; }
 ```
@@ -318,6 +355,8 @@ The plan's `Hit` has an exciter slice ref. It is not stored: the slice is derive
 pub const AMP_FLOOR_DB: f32 = -120.0;
 pub const MAX_HIT_MS: u32 = 60_000;
 pub const MAX_ROLES: usize = 128;
+pub const MAX_LEN: u64 = 1 << 40;            // samples
+pub const CONTROL_SCHEMA_VERSION: u32 = 1;
 
 pub enum Curve { PitchSt, AmpDb, Bright, Breath, VowelX, VowelY }
 /// Six curves on the 200 Hz grid, each frames_covering(len, rate) long (at least 1).
@@ -382,10 +421,20 @@ impl ControlTrack {
     pub fn at_clock(&self, clock: &ControlClock) -> ControlFrame;         // the same value through an incremental clock
     pub fn gate_at(&self, pos: TimelinePos) -> Option<usize>;             // the span containing pos
     pub fn events(&self) -> EventIter<'_>;                                // canonical order; allocates nothing
-    pub fn slice_span(&self, anchor: TimelinePos, len: u64) -> Option<TimelineSpan>;  // [anchor, anchor + len) clipped to the take; None without a take
+    pub fn slice_span(&self, anchor: TimelinePos, len: u64) -> Option<TimelineSpan>;  // [anchor, anchor + len) clipped to the track length; None without a take
     pub fn content_id(&self) -> ControlId;                                // raw framing of every field
+    pub fn is_empty(&self) -> bool;
+    /// Not yet implemented (arrives with the midi step).
     pub fn reattach_anchors(&mut self, reference: Option<&ControlTrack>, onsets: &[TimelinePos], tol: u64);
 }
+impl HitEvent { pub fn canonical_key(&self) -> (TimelinePos, u8, TimelinePos, Velocity, U7, U7, U7, u64); }
+impl Curve { pub const ALL: [Curve; 6]; pub const fn range(self) -> (f32, f32); }
+impl Curves { pub fn get(&self, c: Curve) -> &[f32]; pub fn get_mut(&mut self, c: Curve) -> &mut Vec<f32>; }
+impl U7 { pub const fn new(v: u8) -> Option<Self>; pub const fn get(self) -> u8; }          // Velocity has the same two
+impl EventKind { pub const fn lane(self) -> Lane; }
+impl Lane { pub const fn label(self) -> &'static str; }   // "lane/phrase", "lane/hits": frozen seed labels
+impl ControlFile { pub fn new(track: ControlTrack) -> Self; pub fn to_json(&self) -> Vec<u8>; pub fn from_json(bytes: &[u8]) -> Result<Self, DocumentError>; }
+pub const CONTROL_STEPS: &[Step] = &[];   // empty at schema 1
 pub struct Event { pub at: TimelinePos, pub anchor: TimelinePos, pub kind: EventKind }
 pub enum EventKind { NoteOn { span: u32, vel: Velocity }, Retrigger { span: u32, vel: Velocity }, NoteOff { span: u32 }, Hit { hit: u32 } }
 pub enum TrackError {
@@ -419,7 +468,7 @@ pub enum TrackError {
 
 **Anchors:**
 - **Lens order.** The lens builds its draft with `at == anchor`, where the anchor is the HitSet onset for a hit or the evidence onset for a span. It then applies edits against anchors. Only after that does it move `at` for timing feel and perceptual-centre pre-roll. Anchors never move.
-- **Re-attaching after import.** MIDI carries no anchors, so `reattach_anchors` restores them after an import. Each hit is processed in canonical order and takes the first of:
+- **Re-attaching after import.** Not yet implemented. MIDI carries no anchors, so `reattach_anchors` will restore them after an import. Each hit is processed in canonical order and takes the first of:
   1. the anchor of an unmatched reference hit with the same role and the same `at`;
   2. failing that, the anchor of the unmatched same-role reference hit nearest `at` within `tol`;
   3. failing that, the nearest onset within `tol`;
@@ -435,7 +484,8 @@ pub struct NoteView { pub span: usize, pub on: TimelinePos, pub off: TimelinePos
 pub struct HitView { pub at: TimelinePos, pub dur: u64, pub role: RoleName, pub key: Option<u8>, pub vel: Velocity, pub bright: U7, pub breath: U7, pub mouth: U7 }
 pub fn note_view(t: &ControlTrack) -> Vec<NoteView>;                 // exactly one note per span
 pub fn hit_view(t: &ControlTrack, roles: &RoleMap) -> Vec<HitView>;
-pub fn derive_key(pitch: &[f32], frames: Range<u64>, rep: usize) -> u8;
+pub fn derive_key(pitch: &[f32], frames: Range<u64>, rep: usize) -> u8;      // rep: the frame containing `on`, used when no frame is covered; no curve at all gives 60
+pub fn covered_frames(on: TimelinePos, off: TimelinePos, rate: SampleRate) -> Range<u64>;
 ```
 
 - **Boundaries.** A note's boundaries, velocity and link come only from its span. No curve change can move, split or merge a note.
@@ -447,6 +497,8 @@ pub fn derive_key(pitch: &[f32], frames: Range<u64>, rep: usize) -> u8;
 
 ```rust
 // core::musical. Musical time is a lens over integer SMF time; no f64 is stored.
+pub const MAX_US_PER_QUARTER: u32 = 0xFF_FFFF;
+pub const MAX_PPQ: u16 = 32_767;
 pub struct TempoSegment { pub tick: u64, pub us_per_quarter: u32 }    // SMF's own unit
 /// Non-empty, first tick 0, strictly increasing ticks, tempi in 1..=0xFF_FFFF.
 #[serde(try_from = "Vec<TempoSegment>", into = "Vec<TempoSegment>")]
@@ -454,6 +506,7 @@ pub struct TempoMap(Vec<TempoSegment>);
 impl TempoMap {
     pub fn constant(us_per_quarter: u32) -> Result<Self, TimeMapError>;
     pub fn from_bpm(bpm: f64) -> Result<Self, TimeMapError>;   // the one lossy step, done once
+    pub fn segments(&self) -> &[TempoSegment];
 }
 /// Timeline samples <-> ticks with exact u128 rationals, piecewise across tempo changes.
 pub struct TimeMap { ppq: u16, tempo: TempoMap, origin_tick: u64 /* the tick of timeline sample 0 */ }
@@ -462,19 +515,23 @@ impl TimeMap {
     pub fn default_export() -> Self;                                                         // 960 PPQ, 120 BPM, origin 0
     pub fn check_exportable(&self, rate: SampleRate) -> Result<(), TimeMapError>;            // a tick is <= 5 ms and > 1 sample
     pub fn exportable_for(&self, rate: SampleRate) -> Option<TimeMap>;                       // coarsest integer PPQ refinement that passes
-    pub fn tick_of_sample(&self, s: TimelinePos, rate: SampleRate) -> u64;                   // nearest
+    pub fn tick_of_sample(&self, s: TimelinePos, rate: SampleRate) -> u64;                   // nearest; a tie goes to the later tick
     pub fn sample_of_tick(&self, t: u64, rate: SampleRate) -> TimelinePos;                   // nearest
     pub fn tick_of_frame(&self, k: u64) -> u64;
+    pub fn ppq(&self) -> u16;
+    pub fn tempo(&self) -> &TempoMap;
+    pub fn origin_tick(&self) -> u64;
 }
 
 // core::canonical
 /// Role <-> MIDI key, injective. fallback is one of the keys; roles missing from the map export as it.
+/// validate(): keys at most 127, injective, fallback present.
 /// gm_default(): kick 36, snare 38, hat_closed 42, hat_open 46, clap 39, rim 37,
 /// tom_low 45, tom_high 50, crash 49, perc 56 (the fallback).
 pub struct RoleMap { pub keys: BTreeMap<RoleName, u8>, pub fallback: RoleName }
 /// One MPE lower zone. Defaults: phrase lane on channels 2-4, hit lane on 5-16, bend
 /// range ±48, CC74 brightness, CC2 breath, CC16/17 vowel; unassigned channels are read as hits.
-pub struct MpeProfile {
+pub struct MpeProfile {                // MPE_PROFILE_VERSION = 1; MIN_PHRASE_CHANNELS = 3; MAX_BEND_RANGE_ST = 127
     pub version: u16,
     pub bend_range_st: u8,
     pub phrase_channels: (u8, u8),   // zero-based inclusive range, at least 3 channels; default (1, 3)
@@ -485,19 +542,22 @@ pub struct MpeProfile {
     pub roles: RoleMap,
     pub unassigned: Lane,
 }
+// validate(): lanes are ordered ranges inside the member channels 1..=15 (zero-based) that do not overlap;
+// the four expression CCs are distinct and outside RESERVED_CCS; bend range 1..=127. MpeProfile::default() gives the defaults above.
 /// How an interpretation serialises to MIDI. It affects export only and stays outside InterpKey.
 pub struct MidiBinding { pub profile: MpeProfile, pub time: TimeMap }
 pub struct QuantiseReport { pub choked_hits: u32, pub dropped_spans: u32, pub clamped_frames: u32, pub remapped_roles: u32 }
 impl ControlTrack {
+    /// Not yet implemented (arrives with the midi step).
     /// The one named lossy step: exactly what an MPE file under `b` can carry.
     pub fn quantise(&self, b: &MidiBinding) -> Result<(ControlTrack, QuantiseReport), QuantiseError>;
 }
-/// Snaps to the nearest lattice point that has the same rounded semitone as p.
+/// Not yet implemented. Snaps to the nearest lattice point that has the same rounded semitone as p.
 pub fn pitch_to_wire(p: f32, key: u8, range: u8) -> u16;
-// The other to/from-wire and snap functions follow the table below.
+// The other to/from-wire and snap functions (not yet implemented) follow the table below.
 ```
 
-`quantise` establishes exactly these six conditions and changes nothing else; anchors and the take are kept:
+`quantise` (not yet implemented) establishes exactly these six conditions and changes nothing else; anchors and the take are kept:
 1. Every span boundary and every hit start and end sits on the sample nearest some tick. Spans and hits last at least one tick; shorter spans are dropped and reported.
 2. Every frame a span covers holds a lattice value relative to that span's derived key.
 3. Frames no span covers hold canonical fill:
@@ -530,6 +590,7 @@ The renderer plays the lens's full-resolution track:
 pub const DEFAULT_TOL_MS: u32 = 25;   // the onset F1 window
 pub const SPLIT_SNAP_MS: u32 = 20;
 pub const MIN_PIECE_MS: u32 = 10;
+pub fn default_tol(rate: SampleRate) -> u32;   // DEFAULT_TOL_MS in samples at `rate`
 
 pub enum Articulation { Retrigger, Legato }
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -560,17 +621,18 @@ impl Edit {
   - it is kept and reported per id;
   - it is retried on every derivation and never deleted automatically;
   - it applies again when a target reappears.
-- **ForcePitch and MuteSpan** target time itself. They are `Dormant(OutOfRange)` only when their span misses the track. MuteSpan clips spans, splitting one that straddles it. It removes hits anchored inside it and cuts the tails of hits that started before it.
+- **ForcePitch and MuteSpan** target time itself. They are `Dormant(OutOfRange)` only when their span misses the track. MuteSpan clips spans, splitting one that straddles it. It removes hits whose anchor or firing time lies inside it and cuts the tails of hits that started before it. The second piece of a straddling span is a new span, anchored where it starts.
 - **SplitAt.**
   - If an internal boundary (an abutting pair) lies within `SPLIT_SNAP_MS`, that boundary moves to `at` and takes the articulation.
   - Otherwise the covering span splits at `at`, and the new span's anchor is `at`.
   - A piece shorter than `MIN_PIECE_MS` gives `Dormant(TooShort)`. With no covering span, the result is `Dormant(NoTarget)`.
   - Applying a split twice is the same as applying it once.
 - **JoinAt** merges the consecutive pair whose junction is nearest `at` within `tol`; the junction is empty when the pair abuts. A gap between them is filled. The merged span keeps the first span's anchor, velocity and link.
-- **ForceRole** sets the role by name, adding it to the role table if needed. **DeleteHit** removes the hit.
+- **ForceRole** sets the role by name, adding it to the role table if needed; it is `NoOp` when the hit already has the role. **DeleteHit** removes the hit.
+- **ForcePitch** writes the frames NoteView counts as covered, clamps `st` into the pitch range, and is `Dormant(OutOfRange)` for a non-finite `st`.
 - **AddHit.**
-  - If any hit lies within `tol` of `hit.at`, that hit takes `role`: the outcome is `Merged`, or `NoOp` if it already had that role.
-  - Otherwise a hit is inserted with `at = anchor = hit.at`, `dur` clamped to `len`, the given role and velocity, bright 64, breath 0 and mouth 0. The lens stages that run after edits (Mouth amount, timing feel) treat it like any other hit.
+  - If any hit lies within `tol` of `hit.at`, that hit takes `role`: the outcome is `Merged`, or `NoOp` if it already had that role. A hit edit targets the first hit in canonical order among those at the nearest anchor.
+  - Otherwise a hit is inserted with `at = anchor = hit.at`, `dur` clamped to between 1 and the smaller of the 60 s cap and the samples left to `len`, the given role and velocity, bright 64, breath 0 and mouth 0. A role that would pass `MAX_ROLES` gives `Dormant(OutOfRange)`. The lens stages that run after edits (Mouth amount, timing feel) treat it like any other hit.
   - Outside the track the outcome is `Dormant(OutOfRange)`.
 - **Scope.** In v0.1 only Lens sources have edits. An Imported track is edited in Reaper.
 
@@ -580,18 +642,19 @@ impl Edit {
 /// Names are frozen: they appear in project.json and in keys.
 pub enum Slider { MouthAmount, Fidelity, Mangle, TimingFeel, Register, GlideRetrigger }
 impl Slider { pub fn shapes_track(self) -> bool; }   // true for all but Mangle; those sliders are inert for an Imported source
+pub const MAX_REGISTER_ST: i8 = 36;
 pub struct Sliders {
     pub mouth_amount: f32,      // 0..=1
     pub fidelity: f32,          // 0..=1
     pub mangle: f32,            // 0..=1
     pub timing_feel: f32,       // 0..=1
-    pub register_st: i8,        // -36..=36
+    pub register_st: i8,        // -MAX_REGISTER_ST..=MAX_REGISTER_ST
     pub glide_retrigger: f32,   // -1 (always retrigger) ..= 1 (always glide)
 }
 pub struct PaletteRef { pub name: String /* display; outside keys */, pub id: PaletteId }
 /// Versioned by the project schema, not on its own.
 pub struct LensSettings { pub palette: PaletteRef, pub sliders: Sliders, pub locks: BTreeSet<Slider> /* outside keys */ }
-impl LensSettings { pub fn validate(&self) -> Result<(), LensError>; }
+impl LensSettings { pub fn validate(&self) -> Result<(), LensError>; }   // every slider finite and in range
 
 #[serde(untagged)]
 pub enum ParamValue { Bool(bool), Int(i64), Float(f32), Text(String) }   // Int comes before Float; Float must be finite
@@ -624,9 +687,14 @@ pub enum ControlSource {
 }
 impl Interpretation {
     pub fn key(&self) -> Result<InterpKey, KeyError>;
-    /// A Lens source needs a take; the evidence key's take must equal that take;
-    /// a track's timeline rate must equal its take's rate.
+    /// A Lens source needs a take; every take named is in `takes`; lens settings, seeds and the
+    /// MIDI binding are valid; the key is computable.
     pub fn validate(&self, takes: &BTreeMap<TakeId, Take>) -> Result<(), InterpError>;
+    /// The evidence and the track live outside project.json, so whoever loads them runs these:
+    /// the evidence key's take must equal the interpretation's take;
+    /// a track's timeline rate must equal its take's rate.
+    pub fn check_evidence(&self, header: &EvidenceHeader) -> Result<(), InterpError>;
+    pub fn check_track(track: &ControlTrack, takes: &BTreeMap<TakeId, Take>) -> Result<(), InterpError>;   // associated fn, no self
 }
 ```
 
@@ -646,7 +714,7 @@ pub struct RenderInputs {
     pub interp: InterpKey,
     pub evidence: Option<Hash32>,      // content hash of the evidence actually used; None for Imported
     pub hits: Option<Hash32>,          // content hash of the hit set actually used
-    pub lens_version: u32,             // the running render::lens::LENS_VERSION
+    pub lens_version: u32,             // the running render::lens::LENS_VERSION (not yet implemented: render has no lens module)
     pub backends: Vec<BackendStamp>,   // sorted and unique: the backends actually used
     pub contract: u32,                 // the running RENDER_CONTRACT_VERSION
     pub rate: SampleRate,
@@ -695,32 +763,40 @@ pub enum TakeAdded { New, Existing }
 pub struct Loaded { pub project: Project, pub migrated_from: Option<u32> }
 impl Project {
     pub fn new(id: ProjectId, output_rate: SampleRate) -> Self;
-    pub fn alloc_id(&mut self) -> u32;
+    pub fn alloc_id(&mut self) -> Result<u32, ProjectError>;   // IdsExhausted once next_id is u32::MAX; never panics
     pub fn add_take(&mut self, take: Take) -> TakeAdded;
     /// Referential integrity (takes, palettes, interpretations), unique ids, finite
     /// values, every RenderRef.key == key(inputs), every Interpretation valid.
     pub fn validate(&self) -> Result<(), ProjectError>;
-    pub fn to_json(&self) -> Vec<u8>;   // deterministic: the same project always gives the same bytes
+    pub fn to_json(&self) -> Vec<u8>;   // deterministic: pretty-printed with a trailing newline, fields in declaration order, maps sorted
     /// Reads the version (required) -> TooNew? -> migrates the untyped JSON ->
     /// typed decode (deny_unknown_fields) -> validate.
     pub fn from_json(bytes: &[u8]) -> Result<Loaded, ProjectError>;
-    pub fn save(&self, dir: &Path, migrated_from: Option<u32>) -> io::Result<()>;
+    pub fn from_json_with(bytes: &[u8], steps: &[Step], current: u32) -> Result<Loaded, ProjectError>;   // an explicit chain, for tests
+    pub fn save(&self, dir: &Path, migrated_from: Option<u32>) -> io::Result<()>;   // refuses an invalid project with InvalidData
 }
-pub mod paths { /* audio(TakeId), render(WavId), control(ControlId), midi(MidiFileId), palette(PaletteId),
+pub mod json { pub fn to_vec<T: Serialize + ?Sized>(v: &T) -> serde_json::Result<Vec<u8>>; pub fn to_vec_pretty<T: Serialize + ?Sized>(v: &T) -> serde_json::Result<Vec<u8>>; }
+// Every JSON write goes through `json`, which prints the two f32 patterns whose shortest decimal would round twice through f64 (±7.038531e-26) as the f64 decimal, so every f32 reads back exactly.
+pub mod paths { /* PROJECT, CACHE, backup(version), audio(TakeId), render(WavId), control(ControlId), midi(MidiFileId), palette(PaletteId),
                    teach(TeachSetId), evidence_cache(EvidenceKey), hits_cache(HitSetKey), peaks(TakeId) */ }
 
 // core::migrate
 pub type StepFn = fn(&mut serde_json::Value) -> Result<(), MigrationError>;
 pub struct Step { pub from: u32, pub apply: StepFn }
+pub const VERSION_FIELD: &str = "schema_version";
 pub const STEPS: &[Step] = &[];   // the production chain is empty at schema 1
 pub enum MigrationError { MissingVersion, TooNew { found: u32, supported: u32 }, Gap { at: u32 }, Step { from: u32, msg: String } }
 pub fn read_version(doc: &serde_json::Value) -> Result<u32, MigrationError>;   // a missing version is an error, never 0
+pub fn read_version_field(doc: &serde_json::Value, field: &str) -> Result<u32, MigrationError>;
+pub enum DocumentError { Json(String), Migration(MigrationError), Key(KeyError) }
+/// version -> TooNew? -> migrate the untyped JSON -> typed decode that never reads floats through a serde_json::Value.
+pub fn load<T: DeserializeOwned>(bytes: &[u8], steps: &[Step], current: u32) -> Result<(T, Option<u32>), DocumentError>;
 pub fn migrate(doc: &mut serde_json::Value, steps: &[Step], current: u32) -> Result<Option<u32>, MigrationError>;
-pub fn chain_is_total(steps: &[Step], current: u32) -> bool;
+pub fn chain_is_total(steps: &[Step], current: u32) -> bool;   // exactly one step leaves each version in 1..current
 ```
 
 **Persistence rules:**
-1. **One version per document.** `project.json`, `controls/*.json` and `teach/*.json` each carry a `schema_version`. The `.tkev` and hit caches carry a container version, and a mismatch is a cache miss.
+1. **One version per document.** `project.json`, `controls/*.json` and `teach/*.json` each carry a `schema_version`. The `.tkev` and hit caches carry a container version, and a mismatch is a cache miss. Control and teach files have their own chains (`CONTROL_STEPS`, `TEACH_STEPS`), empty at schema 1.
 2. **Explicit, strict files.** Every persisted struct and enum is `deny_unknown_fields`. Nothing on disk uses `serde(default)` or `skip_serializing_if`: every field is written explicitly.
 3. **Every on-disk change bumps the version,** additive changes included.
    - Steps are `fn(&mut Value)` and run before typed decoding, so old Rust types never have to exist.
@@ -728,13 +804,13 @@ pub fn chain_is_total(steps: &[Step], current: u32) -> bool;
 4. **New fields.** A new field arrives through a step that writes its reproducing value into old files. Its key entry uses `unless(.., REPRODUCING)`, so old keys hold. Changing a field's meaning or width means a new name plus a step; names are never reused.
 5. **Newer documents are refused** (`TooNew`), never opened and truncated.
 6. **Frozen fixtures.** Each version bump freezes a fixture of the old version under `tests/fixtures/`. Every fixture loads forever, with frozen keys.
-7. **Atomic save.** `save` writes a temp file in the same directory, fsyncs it and renames it over the target. Before the first save over a migrated file it copies the original to `project.v{N}.json.bak`.
+7. **Atomic save.** `save` writes a temp file in the same directory, fsyncs it and renames it over the target. Before the first save over a migrated file it copies the original to `project.v{N}.json.bak`, and a backup that already exists is never overwritten.
 8. **Durable and cache directories.** `project.json` holds no paths; `paths::` derives them from ids.
 
    | Kind | Paths |
    |---|---|
    | Durable | `project.json`, `audio/`, `renders/`, `controls/`, `midi/`, `palettes/`, `teach/` |
-   | Deletable at any time | `cache/evidence/<key>.tkev`, `cache/hits/<key>.json`, `cache/peaks/<take>.pk` |
+   | Deletable at any time | `cache/evidence/<key>.tkev`, `cache/hits/<key>.json`, `cache/peaks/<take>.pk` (nothing writes peaks yet) |
 
 ### 2.15 `render::contract`
 
@@ -767,6 +843,8 @@ pub trait RenderBackend: Send {
 }
 ```
 
+(`BackendInfo` derives `Clone, Copy, PartialEq, Eq, Hash`; `Prepared` also derives `Default`.)
+
 Laws a backend must obey (the driver guarantees everything else):
 1. Only `prepare` allocates, locks, blocks or does I/O.
 2. `reset` leaves the state a pure function of `(track, seeds, at)`.
@@ -791,18 +869,23 @@ pub struct BindSpec<'a> {
     pub seeds: &'a SeedTree,
 }
 /// Reads take audio resampled to the output rate. Implemented by render; its
-/// algorithm is covered by RENDER_CONTRACT_VERSION.
+/// algorithm is covered by RENDER_CONTRACT_VERSION. The result holds the output-rate samples
+/// from rescale_ceil(span.start) to rescale_ceil(span.end); None means the take is unavailable.
+/// Position purity: each output sample depends only on (take, its absolute output index), never on
+/// the span it was read with, because SliceBank reads each union of overlapping or touching spans
+/// once. testkit::slice_purity_violation audits an implementation.
 pub trait SliceSource { fn read(&mut self, take: TakeId, span: TimelineSpan, out_rate: SampleRate) -> Option<Vec<f32>>; }
 pub struct SliceId(pub u32);
 /// The union of all slice spans, resampled once into one buffer. Each slice is a
 /// range into it: no copy per event, and at most one resampled take in memory.
 pub struct SliceBank { data: Box<[f32]>, ranges: Box<[(u32, u32)]> }
+impl SliceBank { pub fn get(&self, id: SliceId) -> &[f32]; pub fn len(&self) -> usize; pub fn is_empty(&self) -> bool; pub fn samples(&self) -> usize; }
 
 pub struct BoundTrigger {
     pub at: RenderPos,       // the first output sample at or after the exact time
     pub lead: f32,           // the exact time is at - lead, with lead in [0, 1): for band-limited onsets
     pub anchor: TimelinePos,
-    pub seeds: VoiceSeeds,   // SeedTree::trigger_seeds(voice, lane, anchor, ordinal)
+    pub seeds: VoiceSeeds,   // SeedTree::trigger_seeds(voice, group, anchor, ordinal)
     pub kind: BoundKind,
 }
 pub enum BoundKind {
@@ -822,6 +905,9 @@ impl BoundTrack {
     pub fn id(&self) -> u64;                       // unique within the process
     pub fn rate(&self) -> SampleRate;
     pub fn voice_seeds(&self) -> VoiceSeeds;
+    pub fn phrase(&self) -> bool;                  // whether the voice takes the phrase lane
+    pub fn role_mask(&self) -> u128;               // the track's role indices the voice takes
+    pub fn slices(&self) -> &SliceBank;
     pub fn triggers(&self) -> &[BoundTrigger];     // sorted by at; ties keep canonical order
     pub fn segments(&self) -> &[Segment];          // strictly increasing starts; segments()[0].start == 0
     pub fn end(&self) -> RenderPos;                // the last quiet_from; an offline render needs [0, end)
@@ -842,7 +928,7 @@ pub fn segment_plan(activity_with_tail: &[(u64, u64)]) -> Vec<(u64, u64)>;   // 
 1. **Triggers.** It takes the voice's events from `ControlTrack::events()`: phrase events if `route.phrase`, and hits whose role is in `route.roles`.
    - `at` comes from `rescale_ceil`, with its `lead`.
    - A hit's `dur` comes from `rescale_round`, at least 1.
-   - Seeds come from `trigger_seeds`, with the event's ordinal.
+   - Seeds come from `trigger_seeds`, with the event's group and ordinal. The ordinal counts every earlier event of the track in the same group at the same anchor, routed to this voice or not.
 2. **Slices,** when `slice_max_ms > 0` and the track has a take:
    - a hit reads `slice_span(anchor, min(dur, slice_max))`;
    - a NoteOn or Retrigger reads `slice_span(anchor, min(time to the voice's next phrase event, slice_max))`.
@@ -856,25 +942,28 @@ pub fn segment_plan(activity_with_tail: &[(u64, u64)]) -> Vec<(u64, u64)>;   // 
 
 ```rust
 pub enum DriverEvent { Reset { at: RenderPos }, Cell { at: RenderPos }, Trigger { index: usize }, Run { start: RenderPos, len: usize }, Silence { start: RenderPos, len: usize } }
-/// Allocates nothing; starting one costs three binary searches.
+/// Allocates nothing; starting one costs two binary searches.
 pub struct EventCursor { .. }
 impl EventCursor {
     pub fn new(track: &BoundTrack, at: RenderPos, cell: u32, max_run: usize) -> Self;
+    pub fn position(&self) -> RenderPos;
     pub fn next_event(&mut self, track: &BoundTrack, end: RenderPos) -> Option<DriverEvent>;
 }
 pub struct Driver { cursor: Option<EventCursor>, cell: u32, max_block: usize, latency: u64, scratch: Box<[f32]>, bound_id: u64 }
 impl Driver {
     pub fn new(info: &BackendInfo, prepared: Prepared, max_block: usize) -> Self;   // allocates the pre-roll scratch; worker thread only
     /// The first output sample is the segment's start. Pre-rolls the latency.
-    pub fn start<B: RenderBackend + ?Sized>(&mut self, b: &mut B, t: &BoundTrack, segment: usize);
+    pub fn start<B: RenderBackend + ?Sized>(&mut self, b: &mut B, t: &BoundTrack, segment: usize);   // a segment index past the end starts the last segment
     /// Takes any out.len(), splits at max_block, allocates nothing. Debug-asserts t.id() is the started track.
-    pub fn process<B: RenderBackend + ?Sized>(&mut self, b: &mut B, t: &BoundTrack, out: &mut [f32]);
-    pub fn position(&self) -> Option<RenderPos>;
+    pub fn process<B: RenderBackend + ?Sized>(&mut self, b: &mut B, t: &BoundTrack, out: &mut [f32]);   // before start it writes silence
+    pub fn position(&self) -> Option<RenderPos>;   // the next sample process writes; None before start
+    pub fn max_block(&self) -> usize;
 }
 pub struct Cancelled;
 /// The worker loop. Renders [segments[from].start, end) in max_block blocks and hands
 /// each block to `sink`. Render mixes voices into the layer or streams them to disk,
-/// so a 10-minute take never needs one buffer per voice (the 600 MB RSS budget).
+/// so a 10-minute take never needs one buffer per voice (the 600 MB RSS budget). `progress` holds the
+/// output position up to which blocks have gone to `sink`; `cancel` is checked before every block.
 pub fn render_offline<B: RenderBackend + ?Sized>(b: &mut B, t: &BoundTrack, d: &mut Driver, from: usize, end: RenderPos,
     sink: &mut dyn FnMut(RenderPos, &[f32]), cancel: &AtomicBool, progress: &AtomicU64) -> Result<(), Cancelled>;
 ```
@@ -895,11 +984,15 @@ Zero-length events at p are emitted only by the call whose block contains p. The
 - `render_mono`, `render_blocks` and `render_from_segment`;
 - `first_bit_difference`;
 - `tail_overrun`, which renders the quiet parts through the backend and returns their peak;
-- `CountingAlloc`, which counts alloc, dealloc and realloc. It is `unsafe impl GlobalAlloc`, commented; each test binary declares it as its `#[global_allocator]`.
+- `slice_purity_violation`, which audits a `SliceSource` against the position-purity rule;
+- `render_cases()`, 128 cases unless `PROPTEST_CASES` is set;
+- `CountingAlloc`, which counts alloc, dealloc and realloc calls on the current thread (`alloc_calls()` reads the count). It is `unsafe impl GlobalAlloc`, commented; each test binary declares it as its `#[global_allocator]`.
 
-render CI runs `tail_overrun < 1e-3` for every backend at its palette ranges' extremes.
+The render CI check, `tail_overrun < 1e-3` for every backend at its palette ranges' extremes, is not yet implemented: the toy is the only backend.
 
 ### 2.16 What `takedown-midi` must do
+
+Not yet implemented: `takedown-midi` holds a doc comment only. Everything below is the specification.
 
 - `encode(track, &MidiBinding) -> Smf` quantises internally and writes the result. The rules below each survive a real DAW edit:
   - MCM and RPN 0 go out at tick 0.
@@ -919,9 +1012,9 @@ render CI runs `tail_overrun < 1e-3` for every backend at its palette ranges' ex
 
 ## 3. Property tests
 
-proptest runs 256 cases by default and 128 for the render properties. Run a 5,000-case soak before any change to `render::contract` merges. Commit the `proptest-regressions` files. ★ marks the four tests CLAUDE.md requires.
+proptest runs 256 cases by default and 128 for the render properties. Run a 5,000-case soak before any change to `render::contract` merges. Commit the `proptest-regressions` files. The render properties read their case count from `testkit::render_cases()`, so `PROPTEST_CASES=5000` runs the soak. ★ marks the four tests CLAUDE.md requires.
 
-**Shared generators** (`core/tests/common`, re-exported by `testkit`):
+**Shared generators** (`core/tests/common`; the render strategies are in `testkit`):
 
 | Generator | Produces | Hard cases it must include |
 |---|---|---|
@@ -953,7 +1046,7 @@ proptest runs 256 cases by default and 128 for the render properties. Run a 5,00
 | ★ `seed_tree_independence` | `seed_tree`; random sequences of roll, lock, unlock, `roll_unlocked` and `roll_region` on other aspects | the `aspect`, `voice_seeds` and `trigger_seeds` of aspect a change only when a itself is rolled; a locked aspect survives `roll_unlocked` |
 | `undo_restores` | `seed_tree`, rolls | setting a counter back restores the exact seed |
 | `region_rolls_are_local` | `seed_tree` with regions; anchors inside, on the end boundary and just outside | `trigger_seeds` change only for anchors inside a region of that aspect; `voice_seeds` never change; the order in which regions were added is irrelevant |
-| `trigger_seeds_key_on_anchor` | events; insert or remove other events | trigger seeds depend only on (voice, lane, anchor, ordinal), never on an index |
+| `trigger_seeds_key_on_anchor` | events; insert or remove other events | trigger seeds depend only on (voice, group, anchor, ordinal), never on an index |
 | `same_anchor_events_decorrelate` | 2 or 3 hits sharing an anchor; 2 voices | seeds are distinct per ordinal and per voice |
 | `noise_is_counter_based` | seed, stream, random chunkings | random access equals sequential reading under any chunking; values in range; mean and lag-1 correlation within bounds over 10^6 samples |
 | `derive_separates_labels_and_indices` | (label, idx) pairs, including shifted label boundaries | 10,000 derived children with no collision |
@@ -984,6 +1077,8 @@ proptest runs 256 cases by default and 128 for the render properties. Run a 5,00
 | `identical_pcm_dedupes` | the same PCM added twice under two names | `Existing`; the first record is kept |
 
 ### 3.4 core: control, views, canonical (`tests/control_props.rs`, `tests/canonical_props.rs`, `tests/no_alloc.rs`)
+
+Not yet implemented, because `quantise` and `reattach_anchors` are not: `quantise_is_idempotent`, `quantisation_error_is_bounded`, `quantisation_never_flips_keys`, `links_preserved_or_downgraded` and `reattach_restores_anchors`. The time-map test lives in `tests/musical_props.rs`.
 
 | Test | Generator | Proves |
 |---|---|---|
@@ -1041,7 +1136,7 @@ Before merging the contract, mutation-check the suite. Each of these deliberate 
 - the driver skips a reset;
 - trigger noise is indexed by absolute sample.
 
-### 3.7 midi: round trip (when the midi crate is built, weeks 3–4)
+### 3.7 midi: round trip (not yet implemented; to be written when the midi crate is built)
 
 | Test | Generator | Proves |
 |---|---|---|
