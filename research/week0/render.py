@@ -50,6 +50,10 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
+import shutil
+import subprocess
+import tempfile
 import warnings
 from pathlib import Path
 
@@ -397,9 +401,33 @@ def main() -> None:
                 peaks=[[round(float(a) / scale, 3), round(float(b) / scale, 3)] for a, b in zip(blk.min(1), blk.max(1))],
                 tonal=[[round(s / FRAME_HZ, 3), round(e / FRAME_HZ, 3)] for s, e in runs],
                 hits=[[round(h["t"], 3), h["role"]] for h in hits])
-    page = (Path(__file__).with_name("page.html")).read_text().replace("/*DATA*/null", json.dumps(data))
-    (out / "index.html").write_text(page)
-    print(f"open {out / 'index.html'}")
+    print(f"open {write_page(out, data)}")
+
+
+def write_page(out: Path, data: dict, legend: str | None = None) -> Path:
+    """Fill `page.html` with `data` and write `out/index.html`.
+
+    The page's script is syntax-checked with node when node is installed: a
+    script that does not parse leaves a page that looks fine and plays
+    nothing, which is how round 2's page shipped.
+    """
+    page = Path(__file__).with_name("page.html").read_text().replace("/*DATA*/null", json.dumps(data))
+    if legend:
+        page = page.replace("pitched stretch (drives the phrase voice)", legend)
+    path = out / "index.html"
+    path.write_text(page)
+    node = shutil.which("node")
+    if node is None:
+        print("node not found: the listening page's script was not syntax-checked")
+        return path
+    script = re.search(r"<script>(.*?)</script>", page, re.S)
+    with tempfile.TemporaryDirectory() as tmp:
+        js = Path(tmp) / "page.js"
+        js.write_text(script.group(1) if script else "")
+        check = subprocess.run([node, "--check", str(js)], capture_output=True, text=True, check=False)
+    if check.returncode != 0:
+        raise SystemExit(f"{path}: the page's script does not parse\n{check.stderr.strip()}")
+    return path
 
 
 if __name__ == "__main__":
