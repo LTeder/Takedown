@@ -8,6 +8,7 @@
 //! Recipes follow `docs/research/08-review-ml-plan.md` section 2.
 
 pub mod decode;
+pub mod floor;
 pub mod frame;
 pub mod onset;
 pub mod pitch;
@@ -24,7 +25,7 @@ use crate::timbre::{Timbre, TimbreFrame};
 /// Identifies this analyser in evidence provenance. Bump the version whenever
 /// any output for the same input changes.
 pub const ANALYZER_ID: &str = "takedown-evidence-dsp";
-pub const ANALYZER_VERSION: u32 = 1;
+pub const ANALYZER_VERSION: u32 = 2;
 
 /// Per-frame observations for one mono take, frame `k` centred on sample
 /// `floor(k * sample_rate / 200)`.
@@ -38,6 +39,8 @@ pub struct Analysis {
     pub odf: Vec<f32>,
     /// Every onset candidate, in time order, with its strength.
     pub onsets: Vec<OnsetCandidate>,
+    /// The take's noise floor in dB A-weighted, from [`floor::noise_floor_db`].
+    pub noise_floor_db: f32,
 }
 
 impl Analysis {
@@ -72,14 +75,18 @@ pub fn analyze(x: &[f32], sample_rate: u32) -> Analysis {
         timbre: Vec::with_capacity(n),
         odf: Vec::with_capacity(n),
         onsets: Vec::new(),
+        noise_floor_db: 0.0,
     };
     for k in 0..n {
         let c = frame_centre(k as u64, sample_rate);
         let pf = yin.analyze(x, c);
         out.timbre.push(timbre.analyze(x, c, pf.cand_hz[0]));
-        out.odf.push(flux.push(timbre.spectral_mag()));
+        flux.push(timbre.spectral_mag());
         out.pitch.push(pf);
     }
+    out.odf = flux.finish();
     out.onsets = onset::candidates(x, sample_rate, &out.odf, timbre.spectral_len());
+    let loudness: Vec<f32> = out.timbre.iter().map(|t| t.loudness_db).collect();
+    out.noise_floor_db = floor::noise_floor_db(&loudness);
     out
 }

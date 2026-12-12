@@ -33,13 +33,14 @@ All from `takedown analyze` with default settings, scored by `research/eval/scor
 
 | Subset | F1 ±25 ms | P | R | F1 ±50 ms |
 |---|---|---|---|---|
-| all | 90.0 | 86.8 | 93.5 | 92.3 |
-| improvisations | 90.8 | 87.7 | 94.1 | 92.7 |
-| isolated hits | 89.7 | 86.4 | 93.2 | 92.1 |
+| all | 92.4 | 89.0 | 96.0 | 94.2 |
+| improvisations | 92.8 | 89.2 | 96.7 | 94.0 |
+| isolated hits | 92.1 | 88.9 | 95.6 | 94.4 |
 
-- Recall at ±25 ms by label: kick 94.6, snare 95.5, closed hat 92.6, open hat 90.6.
-- Timing of onsets matched within ±50 ms: mean absolute error 3.2 ms, median 1.0 ms. docs/research/08 cites 11 ms mean deviation after refinement for the AVP paper's method; protocols were not compared in detail.
-- Caveat: the post-max window, the backtracking rule and the default pick (60 ms refractory, a 25 dB rise needed within 100 ms of a kept onset) were chosen while looking at AVP, so these numbers are optimistic. The first pass (plain SuperFlux settings, 15%-of-peak backtracking) scored 61.0; most of the gain came from fixing onsets that landed 20 to 40 ms late on two-part sounds.
+- **Independent of input gain** (analyser v2, 2026-12-12): F1 at ±25 ms is 92.4, 92.4, 92.4 and 92.5 with the audio at 0, -10, -20 and -30 dB (`score.py avp --gain-db`). Analyser v1 scored 90.0, 82.7, 55.6 and 13.4: its log compression had a fixed knee near -29 dBFS, tuned for 16-bit integer audio. Each band is now compressed relative to its own floor over the take. A hit needs to peak about 25 dB above its bands' floor.
+- Recall at ±25 ms by label: kick 93.8, snare 97.0, closed hat 97.2, open hat 96.5.
+- Timing of onsets matched within ±50 ms: mean absolute error 3.0 ms, median 1.0 ms. docs/research/08 cites 11 ms mean deviation after refinement for the AVP paper's method; protocols were not compared in detail.
+- Caveat: the post-max window, the backtracking rule, the default pick (60 ms refractory, a 25 dB rise needed within 100 ms of a kept onset) and the floor margin (45 dB, from a sweep of 20 to 50) were chosen while looking at AVP, so these numbers are optimistic. The first pass (plain SuperFlux settings, 15%-of-peak backtracking) scored 61.0; most of the gain came from fixing onsets that landed 20 to 40 ms late on two-part sounds.
 - Against gate E1 (onset F1 ≥ 0.9 on the golden set): on the line, on a dataset it was tuned on.
 
 **Cost:** a 10-minute 48 kHz take analyses in 8.3 s single-threaded with 306 MB peak RSS (budget 600 MB).
@@ -102,9 +103,9 @@ Every assumption is a dated entry in `docs/DECISIONS.md`. The ones most worth a 
 Reordered on 2026-11-10 after the re-evaluation (`docs/research/09-re-evaluation.md`). Sound first; `core` is frozen until something uses it.
 
 1. **The founder listens to round 3** (the page above; round 2's page works now too) and marks each render. Rounds 1 and 2 are done: round 1 lacked musicality and rhythm (crushed best tonally); round 2 was half usable, half thin or trite, and too alike. Whatever excites seeds the next round and, later, the Rust voices; round 3's sibling rolls are also the first test of what a reroll should do.
-2. **Fix the gain-dependent onset detector** (recall falls from 0.93 to 0.42 when the audio is 20 dB quieter) and add one primitive to evidence: level above the take's own noise floor. Tests that vary gain and that start in room tone. The floor also fixes the fan tone called voiced and the false onsets in quiet stretches.
+2. ~~**Fix the gain-dependent onset detector** and add a noise-floor primitive.~~ Done 2026-12-12 (analyser v2): onsets no longer depend on gain, a take that starts in room tone gets no onset at 0, and `floor::noise_floor_db` gives the level above the take's floor (`above_floor_db` in `cli analyze` frames). Still open from this item: the fan tone called voiced (a voicing question, not an onset one) and the quiet-stretch onsets, which the fix alone barely moves (14 to 12 picks under 20 dB above the floor) and which are the lens's to drop.
 3. **Iterate the sketch by ear:** a texture voice for breath and noise (the noise passage is material, not error), continuous mapping in place of hard roles, more of the mouth as exciter. Compare Plaits blind against purpose-built voices before depending on it.
 4. **Port what wins to Rust** behind the render contract, with a thin lens and `cli render`. Let that slice reshape `HitEvent` and the sliders; add the session glue (mix, play, stems per role) then. The drums crate grows out of this, not ahead of it.
 5. **Re-baseline MASTER-PLAN** after the verdict: dates, a week-4 gate with a control condition and recorded reasons, a risk register that names the founder's listening time.
 6. **Golden set, reordered.** Record the raw material when convenient (three input levels, a throat-bass item, two seconds of room tone first); annotate only what a decision needs.
-7. **Smaller items.** The confirmed defects in 09 (edit edge cases, hit-cache validation, onset at 0 in room tone, evidence cache key, `score.py --threshold`); patch `core-types.md` where the code departs from it; decide the live monitor's causal path before the lens depends on offline shapes. (Toolchain: on 1.100.1 since 2026-12-12; bump again when 1.101 ships.)
+7. **Smaller items.** The confirmed defects in 09 (edit edge cases, hit-cache validation, evidence cache key, `score.py --threshold`); patch `core-types.md` where the code departs from it; decide the live monitor's causal path before the lens depends on offline shapes. (Toolchain: on 1.100.1 since 2026-12-12; bump again when 1.101 ships.)

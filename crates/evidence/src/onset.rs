@@ -5,12 +5,24 @@
 //! and a frequency-max-filtered copy of the spectrum two frames earlier, on the
 //! 200 Hz grid. Every local maximum is kept as a candidate with its height above
 //! a 150 ms trailing average; choosing a threshold is lens and drums work.
+//!
+//! The log is taken relative to the take's own floor, band by band: each band
+//! is compressed as `log10(1 + max(m, floor) / (floor * K))`, where `floor` is
+//! that band's [`crate::floor::FLOOR_PERCENTILE`]th-percentile magnitude over
+//! the take and `K` puts the knee [`FLOOR_MARGIN_DB`] above it. Input gain
+//! and FFT length cancel in the ratio, so the same performance gives the same
+//! detection function at any recording level or capture rate. Anything below
+//! a band's floor reads as the floor, and so does the silence before the take,
+//! so room tone at the start is not an onset. (SuperFlux's `log10(1 + m)` was
+//! tuned on 16-bit integer samples; on float samples its fixed knee sat inside
+//! normal recording levels, and recall fell from 0.93 to 0.43 at -20 dB.)
 //! Each candidate is then refined to a sample position by finding the energy
 //! peak of the hit and backtracking to where the envelope rose out of the
 //! floor before it (see [`backtrack`]).
 
 use std::cmp::Ordering;
 
+use crate::floor::{FLOOR_PERCENTILE, percentile};
 use crate::frame::{CONTROL_HZ, frame_centre};
 
 const BANDS_PER_OCTAVE: f64 = 24.0;
@@ -30,6 +42,16 @@ const BACKTRACK_RATIO: f64 = 0.3;
 const BACKTRACK_MAX_S: f64 = 0.060;
 /// Below this rise the envelope cannot place the onset.
 const MIN_REFINE_RISE_DB: f32 = 6.0;
+/// Where the log knee sits above each band's floor: band levels within this
+/// margin of the floor count roughly in proportion to their magnitude, louder
+/// ones logarithmically. On AVP at full level, margins of 20, 30, 40, 45 and
+/// 50 dB give F 81.5, 86.8, 91.0, 92.4 and 92.4 (±25 ms); 45 keeps recall
+/// (96.0) where 50 trades it for precision. A hit needs about 25 dB above its
+/// bands' floor to pass the default pick.
+pub(crate) const FLOOR_MARGIN_DB: f32 = 45.0;
+/// A band's floor is never more than this far below the loudest band value in
+/// the take, so digital silence does not put a knee at zero.
+const FLOOR_RANGE_DB: f32 = 120.0;
 
 /// Default decision used by `cli analyze`; the drums crate owns the real one.
 /// Threshold from the SuperFlux paper; refractory window at the top of the
@@ -54,14 +76,15 @@ pub struct OnsetCandidate {
     pub rise_db: f32,
 }
 
-/// SuperFlux detection function, fed one magnitude spectrum per grid frame.
+/// SuperFlux detection function over a whole take: fed one magnitude spectrum
+/// per grid frame, then [`Flux::finish`]ed once the take's band floors are
+/// known. Holds the filtered band magnitudes of every frame until then (about
+/// 0.9 kB per frame; a three-minute take holds about as much as its audio).
 #[derive(Debug)]
 pub struct Flux {
     filters: Vec<(usize, Vec<f32>)>,
     lag: usize,
-    history: Vec<Vec<f32>>,
-    current: Vec<f32>,
-    count: usize,
+    bands: Vec<f32>,
 }
 
 impl Flux {
@@ -102,42 +125,73 @@ impl Flux {
         // Compare against the frame where the Hann window has fallen to half.
         let hop = sr / CONTROL_HZ as f64;
         let lag = ((fft_len as f64 / 4.0) / hop).round().max(1.0) as usize;
-        let n = filters.len();
         Self {
             filters,
             lag,
-            history: vec![vec![0.0; n]; lag],
-            current: vec![0.0; n],
-            count: 0,
+            bands: Vec::new(),
         }
     }
 
-    /// Detection-function value for the next frame, given its magnitudes.
-    pub fn push(&mut self, mag: &[f32]) -> f32 {
-        for (out, (start, w)) in self.current.iter_mut().zip(&self.filters) {
+    /// Records the next frame's filtered band magnitudes.
+    pub fn push(&mut self, mag: &[f32]) {
+        for (start, w) in &self.filters {
             let band: f32 = mag[*start..*start + w.len()]
                 .iter()
                 .zip(w)
                 .map(|(m, w)| m * w)
                 .sum();
-            *out = (1.0 + band).log10();
+            self.bands.push(band);
         }
-        let slot = self.count % self.lag;
-        let reference = &self.history[slot];
-        let n = self.current.len();
-        let mut flux = 0.0;
-        for (b, &cur) in self.current.iter().enumerate() {
-            let lo = b.saturating_sub(1);
-            let hi = (b + 1).min(n - 1);
-            let r = reference[lo..=hi]
-                .iter()
-                .copied()
-                .fold(f32::NEG_INFINITY, f32::max);
-            flux += (cur - r).max(0.0);
+    }
+
+    /// The detection function, one value per pushed frame.
+    pub fn finish(self) -> Vec<f32> {
+        let nb = self.filters.len();
+        if nb == 0 || self.bands.is_empty() {
+            return vec![0.0; self.bands.len().checked_div(nb).unwrap_or(0)];
         }
-        self.history[slot].copy_from_slice(&self.current);
-        self.count += 1;
-        flux
+        let frames = self.bands.len() / nb;
+        let loudest = self.bands.iter().copied().fold(0.0f32, f32::max);
+        if loudest <= 0.0 {
+            return vec![0.0; frames];
+        }
+        let lowest = loudest * 10f32.powf(-FLOOR_RANGE_DB / 20.0);
+        let mut column = vec![0.0f32; frames];
+        let floors: Vec<f32> = (0..nb)
+            .map(|b| {
+                for (k, v) in column.iter_mut().enumerate() {
+                    *v = self.bands[k * nb + b];
+                }
+                percentile(&mut column, FLOOR_PERCENTILE).max(lowest)
+            })
+            .collect();
+        let knee = 10f32.powf(FLOOR_MARGIN_DB / 20.0);
+        let compress = |m: f32, floor: f32| (1.0 + m.max(floor) / (floor * knee)).log10();
+        // The silence before the take reads as the floor.
+        let at_floor: Vec<f32> = floors.iter().map(|&f| compress(f, f)).collect();
+        let mut history = vec![at_floor; self.lag];
+        let mut current = vec![0.0f32; nb];
+        let mut odf = Vec::with_capacity(frames);
+        for k in 0..frames {
+            for (b, cur) in current.iter_mut().enumerate() {
+                *cur = compress(self.bands[k * nb + b], floors[b]);
+            }
+            let slot = k % self.lag;
+            let reference = &history[slot];
+            let mut flux = 0.0;
+            for (b, &cur) in current.iter().enumerate() {
+                let lo = b.saturating_sub(1);
+                let hi = (b + 1).min(nb - 1);
+                let r = reference[lo..=hi]
+                    .iter()
+                    .copied()
+                    .fold(f32::NEG_INFINITY, f32::max);
+                flux += (cur - r).max(0.0);
+            }
+            history[slot].copy_from_slice(&current);
+            odf.push(flux);
+        }
+        odf
     }
 }
 

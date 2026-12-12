@@ -49,7 +49,7 @@ fn write_frames(a: &Analysis, mut w: impl Write) -> io::Result<()> {
     writeln!(
         w,
         "frame,time_s,sample,f0_hz,voiced,voiced_p,cand1_hz,cand1_p,cand2_hz,cand2_p,cand3_hz,cand3_p,\
-         loudness_db,centroid_hz,centroid_harm,tilt_db_oct,cpp_db,odf"
+         loudness_db,centroid_hz,centroid_harm,tilt_db_oct,cpp_db,odf,above_floor_db"
     )?;
     for k in 0..a.frames() {
         let p = &a.pitch[k];
@@ -68,13 +68,14 @@ fn write_frames(a: &Analysis, mut w: impl Write) -> io::Result<()> {
         }
         writeln!(
             w,
-            ",{},{},{},{},{},{}",
+            ",{},{},{},{},{},{},{}",
             t.loudness_db,
             num(t.centroid_hz),
             num(t.centroid_harm),
             num(t.tilt_db_oct),
             num(t.cpp_db),
-            a.odf[k]
+            a.odf[k],
+            t.loudness_db - a.noise_floor_db
         )?;
     }
     w.flush()

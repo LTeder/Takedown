@@ -6,10 +6,13 @@ Single files:
 
 Whole datasets (runs the CLI on every file, then scores; needs fetch_data.py first):
     uv run python eval/score.py vocadito [--bin ../target/release/takedown]
-    uv run python eval/score.py avp      [--bin ../target/release/takedown]
+    uv run python eval/score.py avp      [--bin ../target/release/takedown] [--gain-db -20]
 
 The batch modes write per-file CSVs and a scoreboard (JSON + Markdown) under
-research/out/<dataset>/ and print the Markdown table.
+research/out/<dataset>/ and print the Markdown table. `avp --gain-db G` scores
+copies of every file scaled by G dB (written as 32-bit float, so nothing is
+quantised) under research/out/avp<G>dB/: onsets should not depend on how loud
+the recording is.
 
 CSV contract (written by `takedown analyze IN.wav --frames F.csv --onsets O.csv`):
   frames: header row; columns used here are time_s, f0_hz (decoded pitch, > 0 on
@@ -32,6 +35,7 @@ from pathlib import Path
 
 import mir_eval
 import numpy as np
+from scipy.io import wavfile
 
 RESEARCH = Path(__file__).resolve().parent.parent
 REPO = RESEARCH.parent
@@ -155,19 +159,31 @@ def run_vocadito(binary: Path) -> None:
     write_board("vocadito", {"mean": mean, "tracks": per_track}, "\n".join(lines))
 
 
-def run_avp(binary: Path, threshold: float | None) -> None:
+def scaled_copy(wav: Path, dest: Path, gain_db: float) -> Path:
+    """`wav` scaled by `gain_db`, written once as 32-bit float."""
+    if not dest.is_file():
+        sr, x = wavfile.read(wav)
+        x = x.astype(np.float64) / (np.iinfo(x.dtype).max + 1.0) if x.dtype.kind == "i" else x.astype(np.float64)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        wavfile.write(dest, sr, (x * 10 ** (gain_db / 20)).astype(np.float32))
+    return dest
+
+
+def run_avp(binary: Path, threshold: float | None, gain_db: float = 0.0) -> None:
     root = DATA / "avp" / "AVP_Dataset"
     if not root.is_dir():
         raise SystemExit("AVP missing: run `uv run python fetch_data.py avp`")
+    name = "avp" if gain_db == 0 else f"avp{gain_db:+g}dB"
     windows = [0.025, 0.050]
     files = {}
     by_label: dict[str, list[int]] = {}  # label -> [found within 25 ms, total]
     deviations = []  # |est - ref| in ms for pairs matched within 50 ms
     for wav in sorted(root.glob("*/Participant_*/*.wav")):
         rel = wav.relative_to(root)
-        frames = OUT / "avp" / "csv" / rel.with_suffix(".frames.csv")
-        onsets = OUT / "avp" / "csv" / rel.with_suffix(".onsets.csv")
-        analyze(binary, wav, frames, onsets)
+        frames = OUT / name / "csv" / rel.with_suffix(".frames.csv")
+        onsets = OUT / name / "csv" / rel.with_suffix(".onsets.csv")
+        audio = wav if gain_db == 0 else scaled_copy(wav, OUT / name / "wav" / rel, gain_db)
+        analyze(binary, audio, frames, onsets)
         rows = sorted((float(r[0]), r[1] if len(r) > 1 else "?") for r in read_plain_csv(wav.with_suffix(".csv")))
         ref = np.asarray([t for t, _ in rows])
         est = est_onsets(read_header_csv(onsets), threshold)
@@ -198,13 +214,14 @@ def run_avp(binary: Path, threshold: float | None) -> None:
     }
     board = {
         "threshold": threshold,
+        "gain_db": gain_db,
         "groups": {g: summary(s) for g, s in groups.items()},
         "recall_25ms_by_label": {k: v[0] / v[1] for k, v in sorted(by_label.items()) if v[1] >= 20},
         "deviation_ms": {"mean": float(np.mean(deviations)), "median": float(np.median(deviations))},
         "files": files,
     }
     lines = [
-        f"AVP onsets, {len(files)} files, pooled counts (F_macro = mean of per-file F)",
+        f"AVP onsets, {len(files)} files{f' at {gain_db:+g} dB' if gain_db else ''}, pooled counts (F_macro = mean of per-file F)",
         "",
         "| Subset | Window | F | P | R | F_macro | Refs |",
         "|---|---|---|---|---|---|---|",
@@ -222,7 +239,7 @@ def run_avp(binary: Path, threshold: float | None) -> None:
         f"Timing of onsets matched within ±50ms: mean |error| {board['deviation_ms']['mean']:.1f} ms, "
         f"median {board['deviation_ms']['median']:.1f} ms",
     ]
-    write_board("avp", board, "\n".join(lines))
+    write_board(name, board, "\n".join(lines))
 
 
 # ---------------------------------------------------------------- cli
@@ -244,6 +261,7 @@ def main() -> None:
     a = sub.add_parser("avp", help="run the CLI over AVP and score onsets")
     a.add_argument("--bin", type=Path, default=DEFAULT_BIN)
     a.add_argument("--threshold", type=float, default=None)
+    a.add_argument("--gain-db", type=float, default=0.0, help="score copies scaled by this many dB")
     args = ap.parse_args()
 
     if args.cmd == "pitch":
@@ -256,7 +274,7 @@ def main() -> None:
         if args.cmd == "vocadito":
             run_vocadito(args.bin)
         else:
-            run_avp(args.bin, args.threshold)
+            run_avp(args.bin, args.threshold, args.gain_db)
 
 
 if __name__ == "__main__":

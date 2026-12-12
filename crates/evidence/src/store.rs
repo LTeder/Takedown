@@ -1,6 +1,7 @@
 //! The analysis as core `Evidence`: what is cached, keyed and handed to the lens.
 //!
-//! Columns written by analyser v1: the three pitch candidates and their
+//! Columns written by analyser v2 (v1 wrote the same columns with a detection
+//! function that depended on input gain): the three pitch candidates and their
 //! probabilities, voiced probability, A-weighted loudness, centroid in Hz and
 //! in harmonic units, tilt, CPP and the onset detection function. Vowel and
 //! class-hint columns are not produced yet. Undefined values (spectral shape of
@@ -15,6 +16,8 @@ use takedown_core::key::KeyError;
 use takedown_core::params::{ParamValue, Params};
 use takedown_core::time::{SampleRate, TimelinePos};
 
+use crate::floor::FLOOR_PERCENTILE;
+use crate::onset::FLOOR_MARGIN_DB;
 use crate::pitch::{ANALYSIS_FMAX_HZ, ANALYSIS_FMIN_HZ, N_CANDIDATES, PitchFrame, WINDOW_SECONDS};
 use crate::timbre::{LOUDNESS_SECONDS, SPECTRAL_SECONDS};
 use crate::{ANALYZER_ID, ANALYZER_VERSION, Analysis};
@@ -50,6 +53,8 @@ pub fn provenance() -> Provenance {
         ("yin_window_s", float(WINDOW_SECONDS)),
         ("loudness_window_s", float(LOUDNESS_SECONDS)),
         ("spectral_window_s", float(SPECTRAL_SECONDS)),
+        ("onset_floor_percentile", float(FLOOR_PERCENTILE)),
+        ("onset_floor_margin_db", float(f64::from(FLOOR_MARGIN_DB))),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))

@@ -22,7 +22,7 @@ pub(crate) const LOUDNESS_SECONDS: f64 = 0.0232;
 pub const SPECTRAL_SECONDS: f64 = 0.0464;
 /// Below this mean square (-90 dBFS) spectral shape is undefined.
 const SILENCE_MS: f64 = 1e-9;
-const LOUDNESS_FLOOR_DB: f32 = -120.0;
+pub(crate) const LOUDNESS_FLOOR_DB: f32 = -120.0;
 const CPP_FMIN_HZ: f64 = 60.0;
 const CPP_FMAX_HZ: f64 = 880.0;
 const TILT_LO_HZ: f64 = 100.0;

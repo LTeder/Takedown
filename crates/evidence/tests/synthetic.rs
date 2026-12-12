@@ -350,3 +350,125 @@ fn nan_samples_do_not_poison_neighbours() {
             .all(|t| t.loudness_db > -40.0)
     );
 }
+
+/// A beatbox-like bar over room tone: kicks (pitch-dropping sine with a click),
+/// snares (noise bursts with an 80 ms decay) and hats (short bright noise), at
+/// a spread of levels times `level`, on a white-noise room at `room` amplitude
+/// with a faint 59 Hz fan. Returns the signal and the hit start times in seconds.
+fn beat_over_room(sr: u32, lead_in: f64, room: f32, level: f32) -> (Vec<f32>, Vec<f64>) {
+    let srf = f64::from(sr);
+    let hits: [(f64, char, f32); 8] = [
+        (0.00, 'k', 0.5),
+        (0.25, 'h', 0.08),
+        (0.50, 's', 0.3),
+        (0.75, 'h', 0.05),
+        (1.00, 'k', 0.35),
+        (1.25, 'h', 0.1),
+        (1.50, 's', 0.2),
+        (1.75, 'k', 0.15),
+    ];
+    let len = ((lead_in + 2.3) * srf) as usize;
+    let mut x = noise(len, room, 21);
+    for (i, v) in x.iter_mut().enumerate() {
+        *v += (f64::from(room) * 0.5 * (2.0 * PI * 59.0 * i as f64 / srf).sin()) as f32;
+    }
+    let mut times = Vec::new();
+    for (k, &(t, kind, amp)) in hits.iter().enumerate() {
+        let start = ((lead_in + t) * srf) as usize;
+        times.push(start as f64 / srf);
+        let n = (0.2 * srf) as usize;
+        let burst = noise(n, 1.0, 100 + k as u64);
+        let mut phase = 0.0f64;
+        for i in 0..n {
+            let s = i as f64 / srf;
+            let v = match kind {
+                'k' => {
+                    phase += 2.0 * PI * (45.0 + 110.0 * (-s / 0.03).exp()) / srf;
+                    phase.sin() * (-s / 0.12).exp() + if i < 24 { 0.6 } else { 0.0 }
+                }
+                's' => f64::from(burst[i]) * (-s / 0.08).exp(),
+                _ => {
+                    f64::from(burst[i] - if i > 0 { burst[i - 1] } else { 0.0 })
+                        * 0.5
+                        * (-s / 0.02).exp()
+                }
+            };
+            // A 30 ms fade at the end, so the cut is not itself an onset.
+            let fade = ((n - i) as f64 / (0.03 * srf)).min(1.0);
+            x[start + i] += (f64::from(amp * level) * v * fade) as f32;
+        }
+    }
+    (x, times)
+}
+
+fn picked_times(x: &[f32], sr: u32) -> Vec<f64> {
+    let a = analyze(x, sr);
+    pick(&a.onsets, sr, &PickParams::default())
+        .iter()
+        .map(|p| p.sample as f64 / f64::from(sr))
+        .collect()
+}
+
+#[test]
+fn onsets_do_not_depend_on_input_gain() {
+    let sr = 48_000;
+    let (x, times) = beat_over_room(sr, 0.3, 1e-3, 1.0);
+    let full = picked_times(&x, sr);
+    assert_eq!(full.len(), times.len(), "at full level: {full:?}");
+    for gain_db in [-10.0f32, -20.0, -30.0] {
+        let g = 10f32.powf(gain_db / 20.0);
+        let quiet: Vec<f32> = x.iter().map(|v| v * g).collect();
+        let got = picked_times(&quiet, sr);
+        assert_eq!(
+            got.len(),
+            full.len(),
+            "at {gain_db} dB: {got:?}, full level {full:?}"
+        );
+        for (a, b) in got.iter().zip(&full) {
+            assert!(
+                (a - b).abs() <= 0.002,
+                "at {gain_db} dB an onset moved from {b} s to {a} s"
+            );
+        }
+    }
+}
+
+#[test]
+fn room_tone_lead_in_has_no_onsets() {
+    let sr = 44_100;
+    let lead_in = 2.0;
+    // A loud room (white noise near -55 dBFS, about 14 dB above the founder's
+    // floor) and a performance 10 dB up on the gain test's, so the quietest hat
+    // peaks 26 dB above the floor. The default pick needs about 25 dB: at twice
+    // the gain test's level that hat peaked 23 dB up and was not picked (see
+    // DECISIONS, 2026-12-12). The old detector picked an onset at 0 here.
+    let (x, times) = beat_over_room(sr, lead_in, 3e-3, 3.0);
+    let got = picked_times(&x, sr);
+    let early: Vec<f64> = got
+        .iter()
+        .copied()
+        .filter(|&t| t < lead_in - 0.01)
+        .collect();
+    assert!(early.is_empty(), "onsets in the room tone: {early:?}");
+    assert_eq!(got.len(), times.len(), "hits after the room tone: {got:?}");
+}
+
+#[test]
+fn noise_floor_sits_at_the_room_and_moves_with_gain() {
+    let sr = 48_000;
+    let (x, _) = beat_over_room(sr, 1.0, 1e-3, 1.0);
+    let a = analyze(&x, sr);
+    let room = mean_over(&a, 0.1, 0.9, |k| a.timbre[k].loudness_db);
+    assert!(
+        (f64::from(a.noise_floor_db) - room).abs() <= 3.0,
+        "floor {} dB, room tone {room:.1} dB",
+        a.noise_floor_db
+    );
+    let quiet: Vec<f32> = x.iter().map(|v| v * 0.1).collect();
+    let b = analyze(&quiet, sr);
+    let shift = b.noise_floor_db - a.noise_floor_db;
+    assert!(
+        (shift + 20.0).abs() <= 0.1,
+        "floor moved {shift} dB for a -20 dB gain"
+    );
+}
