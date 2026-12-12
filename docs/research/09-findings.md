@@ -31,7 +31,7 @@ The thesis is sound but the repo is built around it, not toward it. The differen
 *major, rethink, reviewer confidence medium; skeptic: **partly***
 
 - **Claim.** One canonical track serialising to both audio and MIDI is a good internal discipline. It is also exactly what DubBox, Ableton Convert Drums and Dubler already deliver on the MIDI side. MIDI-to-a-user's-own-synth is the commodity, while the audio render is the differentiator. The plan's definition of done leads with MIDI triggering a drum rack, and the Week-0 script spent 392 lines on MIDI plus a deferred MIDI projection.
-- **Evidence.** MASTER-PLAN §3 principle 2 and 'v0.1 definition of done'; research/week0/precheck.py; 01-market-survey §2 (DubBox exports MIDI and audio).
+- **Evidence.** MASTER-PLAN §3 principle 2 and 'v0.1 definition of done'; research/sketches/precheck.py; 01-market-survey §2 (DubBox exports MIDI and audio).
 - **Recommendation.** Keep the ControlTrack discipline but demote MPE round-trip tests below hearing a good render. Ship audio-first; treat MIDI as the cheap export that ControlTrack already makes available, not a proof point.
 - **Skeptic.** The principle and the definition of done are as cited, but the definition of done ends with MIDI triggering a rack; it does not lead with it. precheck.py is 392 lines in total, not 392 lines of MIDI. DECISIONS says MIDI was chosen to avoid a Python synth binding.
 - **Corrected claim.** MIDI is half of the v0.1 definition of done and the Week 0 script is built around MIDI output. It is the commodity half, and the audio render is what the thesis needs proved first.
@@ -70,7 +70,7 @@ The thesis is sound but the repo is built around it, not toward it. The differen
 *minor, missing, reviewer confidence medium; skeptic: **partly***
 
 - **Claim.** The thesis claims that a beatbox fill driven through a designed voice produces something the founder could not make another way. That needs one take, onset detection (already done), per-hit loudness, brightness and duration, one synthesised kick, snare and hat, one distortion, and ten shuffled renders. This takes days, not the plan's four weeks. The repo has the onsets and features, so it is one step from the test, but Week 0 was handed to the founder and a Python sketch instead of being completed.
-- **Evidence.** MASTER-PLAN §5 Week 0; STATUS.md Next 1; research/week0/precheck.py; crates/evidence/src/onset.rs exists, crates/drums/src/lib.rs and render voices do not.
+- **Evidence.** MASTER-PLAN §5 Week 0; STATUS.md Next 1; research/sketches/precheck.py; crates/evidence/src/onset.rs exists, crates/drums/src/lib.rs and render voices do not.
 - **Recommendation.** Define the proof now as 'one fill, ten renders, six the founder would use, one unmakeable another way'. Write it as the only open item at the top of STATUS.md and defer everything else behind it.
 - **Skeptic.** Onset code exists, drums and midi are stubs, and the Week-4 gate needs ten fills. But the plan's Week 0 already is the days-long minimal proof (two days, ten fills, a distortion patch). So 'days, not the plan's four weeks' misreads the plan; the failure is execution, not the plan's design.
 - **Corrected claim.** The plan already specifies a two-day proof in Week 0; it was not completed, and the repo went on to build the weeks 1-4 foundation instead.
@@ -124,7 +124,7 @@ My from-scratch design was sound-first: sketch voices, listen, then a thin wav t
 *major, rethink, reviewer confidence medium; skeptic: **partly***
 
 - **Claim.** MPE .mid to ControlTrack import, quantise lattice and canonical forms drive much of core's complexity. Drum hits need plain notes with velocity; only hums need MPE bends. Round-trip is a nice property, not a product need, yet it constrains every type.
-- **Evidence.** CLAUDE.md Hard rules 'round-trip'; MASTER-PLAN section 3.2; core-types sections 2.9 and 3.7; research/week0/precheck.py writes both MIDI kinds in a short script
+- **Evidence.** CLAUDE.md Hard rules 'round-trip'; MASTER-PLAN section 3.2; core-types sections 2.9 and 3.7; research/sketches/precheck.py writes both MIDI kinds in a short script
 - **Recommendation.** Downgrade to export-only with one invariant: MIDI note times and velocities equal the hit list the audio used. Defer MIDI import until someone edits a .mid and wants to hear it.
 - **Skeptic.** MASTER-PLAN section 3.2 does state MPE .mid to ControlTrack round-trip, and CLAUDE.md makes it a hard rule. But the projection is explicitly deferred and only about 566 lines of types exist; 'drives much of core's complexity' is overstated. Export-only downgrade is a fair product call.
 - **Corrected claim.** Round-trip is a hard rule that so far costs musical.rs/canonical.rs and MidiBinding persistence; the projection itself is unbuilt. Downgrading to export-only with a hit-list-equality invariant is a sensible scope option.
@@ -134,7 +134,7 @@ My from-scratch design was sound-first: sketch voices, listen, then a thin wav t
 *major, overbuilt, reviewer confidence medium; skeptic: **partly***
 
 - **Claim.** v0.1 plans Plaits, VoiceMono, HarmonicNoise, NoiseTexture, VoiceMaterial, mod matrix, conditioning layer, reorderable mangle chain and four palettes. The target sound (SOPHIE metals, pitch-swept kicks, distorted noise) comes from ~6 voices plus drive/fold/crush. VoiceMaterial (the take itself) is the likeliest to sound like a mouth.
-- **Evidence.** MASTER-PLAN section 4.5 and section 5 weeks 3-7; research/week0 holds only precheck.py; founder decision 2026-11-10
+- **Evidence.** MASTER-PLAN section 4.5 and section 5 weeks 3-7; research/sketches holds only precheck.py; founder decision 2026-11-10
 - **Recommendation.** Cut v0.1 to 6-8 hand-designed voices with 4-6 macros each and one fixed mangle order. Decide Plaits-vs-own after the founder rates the Python sketch. Defer VoiceMono, HarmonicNoise, mod matrix, VoiceMaterial.
 - **Skeptic.** MASTER-PLAN week 3-4 and crates list do include conditioning, mod matrix, mangle chain, Plaits, VoiceMono, HarmonicNoise, NoiseTexture, VoiceMaterial. But render has no engine code yet, and the Week-4 go/no-go gate and Week 0 sketch already exist to prune. The 'six voices suffices' claim is unevidenced opinion.
 - **Corrected claim.** The planned v0.1 engine is broad relative to the palette, but nothing is built and the plan has a go/no-go gate; trimming scope before Week 4 is a judgment call, not a verified defect.
@@ -618,7 +618,7 @@ The render contract (driver, bound, segment plan) held up: I found no block-boun
 *minor, bug, reviewer confidence high; skeptic: **partly***
 
 - **Claim.** Hit length is measured from the detection frame, but note-on uses the refined onset time. In rolls, note length runs to the next frame. On fill.csv, 43 of 436 hits end 8 to 37 ms after the next same-note on-tick. A sampler or Reaper can truncate the new note when the earlier off arrives.
-- **Evidence.** research/week0/precheck.py:183 (dur from frame), :258 (off = tick(h.t + h.dur)); my replay of a5123eb precheck on fill.frames.csv.
+- **Evidence.** research/sketches/precheck.py:183 (dur from frame), :258 (off = tick(h.t + h.dur)); my replay of a5123eb precheck on fill.frames.csv.
 - **Recommendation.** Cap off at the next same-note on minus 1 tick, or compute dur from the refined onset sample. Do this before the founder's listening test.
 - **Skeptic.** The mechanism is real. dur is measured from the detection frame f and limited to the next frame, but the note-on and off use the refined t (precheck.py:183, :258). The refined time can sit before the next frame's centre, so off may land after the next on. I did not replay the 43 of 436 count. Overlap also needs the same MIDI note.
 - **Corrected claim.** Overlap is possible, because the off time (refined t plus a frame-based duration) can pass the next hit's refined on-tick when the same note repeats. The count is not verified.
@@ -903,7 +903,7 @@ The plan's riskiest assumption (risk 1: renders sound like a mouth) is still unt
 *major, risk, reviewer confidence medium; skeptic: **partly***
 
 - **Claim.** The new Week 0 sketch is Python, but the plan's sound is Plaits engines plus a per-voice mangle chain in Rust. A good sketch built from different primitives proves the sound designer, not the planned architecture. A bad one is ambiguous: it could be a sketch limit or a plan limit. The plan's sound premise (Plaits macros plus mangle reaching SOPHIE or Death Grips territory) has no listening evidence at all.
-- **Evidence.** docs/MASTER-PLAN.md §4.5; docs/DECISIONS.md Week 0 entry (precheck writes MIDI only); research/week0/precheck.py
+- **Evidence.** docs/MASTER-PLAN.md §4.5; docs/DECISIONS.md Week 0 entry (precheck writes MIDI only); research/sketches/precheck.py
 - **Recommendation.** Build the sketch only from primitives that exist in the Rust plan (Plaits-equivalent engines, fold, crush, pitch envelope), or write down explicitly what a pass or fail will and will not license. Judge blind, as the week-4 gate specifies.
 - **Skeptic.** The premise is wrong: DECISIONS 2026-11-09 says the pre-check emits MIDI played through the founder's synths, not a Python synth. The underlying point holds, since a pass proves hit extraction and the founder's patches, not Plaits plus mangle. The week-4 gate remains the real test of that.
 - **Corrected claim.** The Week 0 pre-check drives the founder's own synths, so it tests the performance-to-hits pipeline and the idea, not the planned Plaits plus per-voice mangle engine; the plan should say what a pass or fail licenses.
@@ -1034,7 +1034,7 @@ The largest blind spot is the sound loop itself. The AI writing the synthesis ca
 *major, missing, reviewer confidence medium; skeptic: **partly***
 
 - **Claim.** Exports are fixed at 120 BPM absolute time, with the founder expected to match the Reaper tempo by hand. Beatbox is rhythmic, but there is no tempo or groove detection until v0.2, and a MIDI item aligned in beats drifts against audio in any other project tempo. Pitched drums (808 kick, tonal snare) have no key reference. A SOPHIE-style kick out of key with the bass is the first thing a producer hears.
-- **Evidence.** research/week0/precheck.py docstring (120 BPM, 960 PPQ); DECISIONS.md 2026-10-21 assumption 11; MASTER-PLAN §5 v0.2 (notes lens, HostAnchor, swing)
+- **Evidence.** research/sketches/precheck.py docstring (120 BPM, 960 PPQ); DECISIONS.md 2026-10-21 assumption 11; MASTER-PLAN §5 v0.2 (notes lens, HostAnchor, swing)
 - **Recommendation.** Test: record a fill against a 90 BPM click, import audio and MIDI into a 90 BPM Reaper project, and measure drift. Spec a 'tempo and key' field on Take (typed in by the founder) now, and let the kick body pitch snap to it.
 - **Skeptic.** DECISIONS assumption 11 confirms 120 BPM/960 PPQ export with the founder matching tempo by hand until v0.2 HostAnchor. But the protocol already has 90 and 120 BPM click grooves incl. swung, and the plan has HostAnchor and swing in v0.2. Key snapping is genuinely unspecified.
 - **Corrected claim.** Export is fixed at 120 BPM with manual tempo matching until v0.2; tempo handling is planned, while key/pitch tuning of drums to the song has no spec.
@@ -1046,7 +1046,7 @@ The largest blind spot is the sound loop itself. The AI writing the synthesis ca
 - **Claim.** The plan budgeted Week 0 at 2 days. Three weeks later nothing is audible. Commits fall on three days (Oct 20, Oct 21, Nov 9), and the founder's recording has been the blocker since Oct 21. About 8,000 lines of src, a 1,200-line spec and 164 tests protect an engine that does not exist. Momentum, not code, is the main risk.
 - **Evidence.** git log dates; STATUS.md Next 1 and 2 ('founder's part remains'); MASTER-PLAN §5 Week 0
 - **Recommendation.** Adopt a rule: no new crate, spec or evidence tuning until a WAV of AI-synthesised sound driven by fill.onsets.csv exists and has been heard. The founder's one decision this week: keep going or stop on that WAV. Keep the Python sketch disposable.
-- **Skeptic.** git log confirms 13 commits on Oct 20, Oct 21 and Nov 9 only, and plan Week 0 is two days. But research/week0 now yields drum MIDI and MPE from the take, so not literally zero output. Also 'about 8,000 lines of src' is wrong: crates src is about 10,000 lines (20,857 incl. tests).
+- **Skeptic.** git log confirms 13 commits on Oct 20, Oct 21 and Nov 9 only, and plan Week 0 is two days. But research/sketches now yields drum MIDI and MPE from the take, so not literally zero output. Also 'about 8,000 lines of src' is wrong: crates src is about 10,000 lines (20,857 incl. tests).
 - **Corrected claim.** 13 commits on three days across three weeks, with no synthesised audio yet, only MIDI exports and listening stems; about 10k lines of crate src and 164 tests precede the engine.
 
 ### 7. Review by the same kind of author compounds unchecked assumptions

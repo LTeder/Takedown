@@ -1,6 +1,6 @@
-"""Look at a round-4 piece section by section, since Claude cannot listen to it.
+"""Look at a form.py piece section by section, since Claude cannot listen to it.
 
-    uv run python week0/sections.py FORM.pkl PIECE.wav [PIECE.wav ...] [--png OUT.png] [--kinds hum whistle noise]
+    uv run python sketches/sections.py FORM.pkl PIECE.wav [PIECE.wav ...] [--png OUT.png] [--kinds hum whistle noise]
 
 Reads the form `form.py` wrote and one or more piece renders, and prints a
 row per section and render. None of these numbers say whether a section

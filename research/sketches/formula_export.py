@@ -1,9 +1,9 @@
 """Bridge from the formula sketch to the Rust formula voice (`crates/drums/src/formula`).
 
-    uv run python week0/formula_export.py LOOP.pkl --roll 2 --out DIR           # export + Python reference
-    uv run python week0/formula_export.py --compare DIR/formula-2.json RUST.wav [--raw]   # parity of a Rust render
-    uv run python week0/formula_export.py --fixture ../crates/drums/tests/fixtures/formula.json
-    uv run python week0/formula_export.py LOOP.pkl --page DIR --ref REF.wav          # the blind gate page
+    uv run python sketches/formula_export.py LOOP.pkl --roll 2 --out DIR           # export + Python reference
+    uv run python sketches/formula_export.py --compare DIR/formula-2.json RUST.wav [--raw]   # parity of a Rust render
+    uv run python sketches/formula_export.py --fixture ../crates/drums/tests/fixtures/formula.json
+    uv run python sketches/formula_export.py LOOP.pkl --page DIR --ref REF.wav          # the blind gate page
 
 The export is the lens's half of the port, done here for now: the roll's relationship to the
 performance (as is, half-time, double-time, built on the fill) is applied by `formula.tables`, and
@@ -371,7 +371,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("loop", type=Path, nargs="?", help="loop.pkl written by loop.py")
     ap.add_argument("--roll", type=int, default=2, choices=(1, 2))
-    ap.add_argument("--out", type=Path, default=lp.precheck.OUT / "rust-formula" if hasattr(lp, "precheck") else Path("out/week0/rust-formula"))
+    ap.add_argument("--out", type=Path, default=lp.precheck.OUT / "rust-formula" if hasattr(lp, "precheck") else Path("out/sketches/rust-formula"))
     ap.add_argument("--fixture", type=Path)
     ap.add_argument("--page", type=Path, metavar="DIR", help="the gate's blind pool and listening page")
     ap.add_argument("--ref", type=Path, help="--page: the reference row, one loop long")

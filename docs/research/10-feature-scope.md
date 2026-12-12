@@ -7,10 +7,10 @@ Every proposal below was reviewed. None is marked unreviewed. Nothing here has b
 ## 1. Where we stand
 
 - `docs/STATUS.md` has the numbers. Evidence (analyser v2) is done: pitch, loudness, onsets relative to the take's floor, gain-independent (F1 92.4 at 0 to -30 dB on AVP).
-- The Rust engine does not exist yet. `core` and the render contract are frozen and tested (171 test functions; `cargo test --workspace -q` runs 170 and ignores 1 exhaustive test); `drums`, `midi` and `app` are stubs. All sound so far is throwaway Python in `research/week0/`.
+- The Rust engine does not exist yet. `core` and the render contract are frozen and tested (171 test functions; `cargo test --workspace -q` runs 170 and ignores 1 exhaustive test); `drums`, `midi` and `app` are stubs. All sound so far is throwaway Python in `research/sketches/`.
 - Round 3 verdicts (2026-12-12): 5 would use (Prepared 2, Formula 1, Formula 2, Breath 1, Pulsar 2), 7 close, 1 no (Chaos 1). Formula 2 and Pulsar 2 carry "couldn't make this another way", as do Chirp 2, Chaos 2 and Breath 2.
 - His taste, as read: abstract sections over one repeated loop; pads that read as musical; reinterpreted grooves, not literal ones; not rhythmically scattered; no codec sheen. He tired of the beat by sample H. He wants to be surprised.
-- Round 4 (`form.py`, the take as a 41-bar piece, about two thirds abstract) is groundwork only and has not been heard. Another process is writing it now, so nothing here edits `research/week0/` until it lands.
+- Round 4 (`form.py`, the take as a 41-bar piece, about two thirds abstract) is groundwork only and has not been heard. Another process is writing it now, so nothing here edits `research/sketches/` until it lands.
 - He judges stretches of a piece, not whole renders ("C's latter half", "K's latter half"). The listening page worked, but its blind shuffle was not saved, so B and L are still ambiguous.
 - Decision this note rests on: the next gains are in the shape of the whole piece (pads, sections, seams), not another palette. Rust ports start with one winner, built against the frozen contract, and record where it bends.
 
@@ -23,7 +23,7 @@ Ranked, sound first. Effort: S under a day, M one to three days, L a week or mor
 - **Why.** "The background pad in E is great" is his clearest positive. Hums are where the take has pitch, and no round 4 section gives a hum a sustained voice of its own.
 - **First sketch.** For each hum or whistle section, take the key from `best_key` and voice a held pad on the section's own notes: root, fifth and one colour tone. Render it as the take's breath through resonators (extend `palettes/breath.py`), with the hum's contour bending or opening it. Offer the second-best key as a reroll. Write the note list as text so he can play it on his piano.
 - **Effort.** M.
-- **Touches.** `research/week0/loop.py` (`best_key`, `hum_notes`), `form.py`, `palettes/breath.py`.
+- **Touches.** `research/sketches/loop.py` (`best_key`, `hum_notes`), `form.py`, `palettes/breath.py`.
 - **Frozen change.** None. The contract takes one pitch lane per track, so each chord tone is a derived track made by the lens.
 - **Judged by.** Listen to the hum sections as pads. Does the harmony sit with the hum or fight it? Claude measures pad level against the beat sections and pitch agreement with the hum.
 - **Not in scope.** Chord progressions, until a static pad is liked.
@@ -33,7 +33,7 @@ Ranked, sound first. Effort: S under a day, M one to three days, L a week or mor
 - **Why.** Round 4 butts sections together with tails up to 4 s and a static gain per section. Seams are the weakest part of the form and the likeliest place for a hard cut to sound like a codec artefact or a DJ drop.
 - **First sketch.** In `form.py`, render each boundary with three treatments: the current butt-join, a tail crossfade (outgoing tail ducked under the next first hit), and a take-derived rise or roll into the next section. Export 6 or 7 clips of 4 bars each side. Claude measures level step and spectral flux across each seam.
 - **Effort.** M.
-- **Touches.** `research/week0/form.py` `render_piece`, a new `seams.py`, palettes' `render_section` hooks.
+- **Touches.** `research/sketches/form.py` `render_piece`, a new `seams.py`, palettes' `render_section` hooks.
 - **Frozen change.** None while it is a sketch. If a treatment wins, tail ownership across a boundary collides with the contract's 50 ms silence reset and goes into the contract batch (feature in section 3).
 - **Judged by.** Which seams make the next section feel earned, and which sound like a DJ drop. Builds and drops are the trite risk, so the crossfade and a held pitch are the likelier winners.
 
@@ -42,14 +42,14 @@ Ranked, sound first. Effort: S under a day, M one to three days, L a week or mor
 - **Why.** The most direct answer to "tired of this beat" and "reinterpreted grooves". The same evidence is read in the other domain. Formula 2, Pulsar 2 and Chirp 2 won as "couldn't make this another way" because they reinterpret.
 - **First sketch.** One `crossed` section type in `form.py` for the round 4 take. Drum onsets come from loudness-swell peaks in the hum stretches only (pitch-wobble peaks are out as too scattered), quantised to an 8th grid at the performed tempo, at most 6 hits a bar, accent from swell height. The bass takes pitches from the beat's centroid ranking, mapped to 5 scale degrees in one octave, one note per half bar. Render 4 bars between two normal sections through `formula:2` and `pulsar:2`, plus the mouth reference.
 - **Effort.** S to M.
-- **Touches.** `research/week0/form.py`, no palette edits.
+- **Touches.** `research/sketches/form.py`, no palette edits.
 - **Frozen change.** None.
 - **Judged by.** Steady enough to nod to? Does it read as a different groove? The "couldn't make this another way" flag.
 
 ### 4. Sheen audit for D (instruments)
 
 - **Why.** He heard D as "weirdly AI-generated, low-bitrate" and still likes its chimes. The listening WAVs are plain int16 with no codec, so the cause is in the synthesis or the write path. Whatever it is will be ported unless it is found first, and it gates the modal voice.
-- **First sketch.** On a copy of `prepared.py` outside `research/week0/`, remove one suspect at a time: int16 versus float32 with dither, 2x versus 4x oversampling (one suspect, not a conclusion), Rubber Band stretch versus none, the 0.46 fs mode cut, the 0.7 soft clip. Measure spectral holes above 16 kHz, band-limited bursts, pre-echo at transients and tail noise floor. Output a table and one A/B pair to `research/out/`.
+- **First sketch.** On a copy of `prepared.py` outside `research/sketches/`, remove one suspect at a time: int16 versus float32 with dither, 2x versus 4x oversampling (one suspect, not a conclusion), Rubber Band stretch versus none, the 0.46 fs mode cut, the 0.7 soft clip. Measure spectral holes above 16 kHz, band-limited bursts, pre-echo at transients and tail noise floor. Output a table and one A/B pair to `research/out/`.
 - **Effort.** S.
 - **Touches.** A new script under `research/`, writing to `research/out/`.
 - **Frozen change.** None.
@@ -69,7 +69,7 @@ Ranked, sound first. Effort: S under a day, M one to three days, L a week or mor
 - **Why.** He plays piano. The hum's key is a guess from a Krumhansl fit; his hands are the least-guessing source of harmony. Tonal input as expression is already in the plan, and the chord-tuned breath bed was his favourite part.
 - **First sketch.** `--chords chords.mid` for `loop.py` and `form.py`: read one chord per bar from a single-track SMF (about 80 lines), override the key and per-bar root, third and fifth. Render `breath:1` and `prepared:2` over a 4-bar loop. Use an I-vi-IV-V stand-in in A minor until he records the real file in Reaper.
 - **Effort.** M.
-- **Touches.** `research/week0/loop.py`, `form.py`, palettes' chord tables; later `crates/midi` parser.
+- **Touches.** `research/sketches/loop.py`, `form.py`, palettes' chord tables; later `crates/midi` parser.
 - **Frozen change.** None.
 - **Judged by.** The same palette with the hum-derived key and with his chords. He plays the progression first, then listens.
 - **Condition.** Import only. No piano roll in the app.
@@ -79,7 +79,7 @@ Ranked, sound first. Effort: S under a day, M one to three days, L a week or mor
 - **Why.** The round 3 shuffle was lost and he judges stretches. One schema fixes both and seeds a ledger.
 - **First sketch.** Every listening page writes `manifest.json` (letter, palette, roll, seed, source hash, commit). Copy verdict emits JSON as well as the current text. The round 4 page gets jump chips per section from `form.json` and a keep/drop mark per section. One verdict JSON per round under `docs/verdicts/`: render, letter map (recorded or inferred), palette, roll, verdict, unique flag, marks, note. Seed round 3 from his notes, with B and L marked inferred. A small `taste.py` only prints the joined table (verdict against existing `measure.py` and `diversity.py` columns) to `research/out/`.
 - **Effort.** S.
-- **Touches.** `research/week0/render.py` and `page.html` (after round 4 lands), `research/README.md`, `docs/verdicts/`.
+- **Touches.** `research/sketches/render.py` and `page.html` (after round 4 lands), `research/README.md`, `docs/verdicts/`.
 - **Frozen change.** None.
 - **Judged by.** He clicks Copy verdict after round 4 and Claude decodes every letter with no inference. Free-form hotkey stamps are out unless he asks.
 
@@ -131,7 +131,7 @@ Next after these: second take and `takedown check` (section 3, workflow), then P
 
 **Foreknowledge: pre-swells (revised, research-only).** The offline whole-take analysis knows every hit before it plays. Hits only, no pad pre-echo (reverb and delay are the DAW's). In the existing palettes, add an optional "pre" event 120 to 300 ms before chosen hits, synthesised per voice (a reversed, low-pass-swept version of the voice's own hit, not applied to a summed signal). Apply to 0, 25 and 50 percent of hits, chosen at section boundaries and the last hit of a bar. Note in DECISIONS whether the Rust version fits as an earlier `at` on a new hit kind or needs a core change. Effort S. Judged: anticipation, or reverb in reverse? Chirp 2's "rewind" got close.
 
-**Modulation WAVs (revised, one script).** A 30-line `curves_wav.py` outside `research/week0/`, writing two unipolar 48 kHz WAVs from the take's evidence: loudness above floor and brightness, each rescaled to the 5th to 95th percentile into 0..1 and smoothed 20 ms, plus a 5-line Reaper wiring note (Param modulation, Audio control signal). He wires `brightness.wav` to one Surge or Serum filter cutoff and says whether it feels like his mouth. No cli export until he says he used it. Effort S.
+**Modulation WAVs (revised, one script).** A 30-line `curves_wav.py` outside `research/sketches/`, writing two unipolar 48 kHz WAVs from the take's evidence: loudness above floor and brightness, each rescaled to the 5th to 95th percentile into 0..1 and smoothed 20 ms, plus a 5-line Reaper wiring note (Param modulation, Audio control signal). He wires `brightness.wav` to one Surge or Serum filter cutoff and says whether it feels like his mouth. No cli export until he says he used it. Effort S.
 
 ### Gaps the critics named (not proposals yet)
 

@@ -1,5 +1,5 @@
 //! A thin lens for the formula voice: the export written by
-//! `research/week0/formula_export.py` (hits and bass plucks per 16th slot,
+//! `research/sketches/formula_export.py` (hits and bass plucks per 16th slot,
 //! the roll's machine settings) to a `ControlTrack`, a voice and its route.
 //!
 //! The roll's relationship to the performance (half-time, double-time, built

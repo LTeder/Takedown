@@ -1,6 +1,6 @@
 """How unlike each other are a set of renders? Claude cannot listen, so it measures.
 
-    uv run python week0/diversity.py DIR_OR_WAV [...] [--pick K] [--skip NAME ...] [--pair A B]
+    uv run python sketches/diversity.py DIR_OR_WAV [...] [--pick K] [--skip NAME ...] [--pair A B]
 
 Reads every WAV given (or every WAV in each directory given) and prints a
 distance for every pair, each render's nearest neighbour, with `--pick K`

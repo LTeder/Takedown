@@ -1,6 +1,6 @@
 # Licence register
 
-Takedown is GPL-3.0-or-later. Every third-party component, model weight set and dataset that touches the shipped binary or trained models gets a row here before it is used. See `docs/MASTER-PLAN.md` section 7 for the training-data policy.
+Takedown is GPL-3.0-or-later. Every third-party component, model weight set and dataset that touches the shipped binary or trained models gets a row here before it is used. Training data: prefer models trained on clean, redistributable data and record their provenance here; pretrained checkpoints are allowed when the founder judges them fine.
 
 | Component | Licence | How used | Provenance / notes |
 |---|---|---|---|
@@ -18,9 +18,8 @@ Takedown is GPL-3.0-or-later. Every third-party component, model weight set and 
 | matplotlib | Matplotlib licence (PSF-based) | `research/` only: plots and spectrograms for reading renders | Python, never linked into Takedown |
 | mir_eval | MIT | `research/eval`: onset and pitch scoring (pinned 0.8.2) | Python, never linked into Takedown |
 | Python transitive dependencies in `research/uv.lock` (contourpy, cycler, decorator, fonttools, kiwisolver, packaging, pillow, pyparsing, python-dateutil, tzdata) | BSD-3-Clause, BSD-2-Clause, MIT, MIT-CMU, Apache-2.0 (packaging is Apache-2.0 OR BSD-2-Clause) | Pulled in by matplotlib, numba, mir_eval and scipy | Read from the installed `.dist-info` metadata on 2026-12-12 |
-| pedalboard (spotify/pedalboard) | GPL-3.0 | `research/week0` only: hosts audio plugins to render sketches | Python, never linked into Takedown |
-| numba, llvmlite (numba/numba) | BSD-2-Clause; Apache-2.0 WITH LLVM-exception | `research/week0` only: compiles per-sample feedback loops in sketches | Python, never linked into Takedown |
-| Installed third-party plugins (Surge XT, Applied Acoustics Systems Session instruments, Airwindows effects) | GPL-3.0-only; proprietary freeware; MIT | `research/week0` only: rendered as research oracles on the founder's machine | Nothing copied or shipped; the patch values found are the only artefact |
+| pedalboard (spotify/pedalboard) | GPL-3.0 | `research/sketches` only: time-stretches the take's audio to fit a piece's abstract sections (`form.py`) | Python, never linked into Takedown |
+| numba, llvmlite (numba/numba) | BSD-2-Clause; Apache-2.0 WITH LLVM-exception | `research/sketches` only: compiles per-sample feedback loops in sketches | Python, never linked into Takedown |
 | Pretrained model checkpoints (SwiftF0, PESTO, CREPE, ...) | Varies (code MIT/LGPL; weights trained on mixed-licence data) | Evaluation and comparison in `research/`; shipping decided per model with provenance recorded here | None in use as of 2026-12-12: no `models/` directory, and nothing under `research/` imports a model runtime. Policy: prefer clean sets, retrain where cheap |
 
 ## Datasets

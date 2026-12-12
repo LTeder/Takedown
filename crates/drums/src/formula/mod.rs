@@ -1,5 +1,5 @@
 //! Formula: a drum loop as one-line integer formulas of a counter, in the
-//! bytebeat tradition. Ported from `research/week0/palettes/formula.py`, the
+//! bytebeat tradition. Ported from `research/sketches/palettes/formula.py`, the
 //! idea the founder marked "would use" in rounds 3 and 4 (roll 2, double-time,
 //! "couldn't make this another way").
 //!

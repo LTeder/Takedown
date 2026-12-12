@@ -1,6 +1,6 @@
 //! The formulas: every voice is a few shifts, multiplies, XORs and masks of
 //! a counter or of the counts since the voice's last event. Ported term for
-//! term from `research/week0/palettes/formula.py`; Python's `//` and `%` on
+//! term from `research/sketches/palettes/formula.py`; Python's `//` and `%` on
 //! non-negative values are Rust's `/` and `%`, and where a value can be
 //! negative the port says `div_euclid`.
 

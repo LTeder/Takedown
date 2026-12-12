@@ -1,10 +1,10 @@
-"""Week 0 listening test: play a take through the sketch palettes.
+"""Whole-take replay: play a take through the sketch palettes.
 
-    uv run python week0/render.py TAKE.wav [--rolls 3] [--palettes rubber crushed struck]
+    uv run python sketches/render.py TAKE.wav [--rolls 3] [--palettes rubber crushed struck]
 
 Runs `takedown analyze`, turns the picked onsets into drum hits and the pitch
 track into a phrase, synthesises both through each palette in `sketch.py`
-with a few dice rolls, and writes to `out/week0/<take>/`:
+with a few dice rolls, and writes to `out/sketches/<take>/`:
 
 - `<palette>-<roll>.wav`: the renders, at the take's rate, loudness-matched.
 - `original.wav`: the take at the same loudness, for comparison.
@@ -330,7 +330,7 @@ def main() -> None:
     ap.add_argument("wav", type=Path)
     ap.add_argument("--rolls", type=int, default=3)
     ap.add_argument("--palettes", nargs="+", default=list(sketch.PALETTES), choices=list(sketch.PALETTES))
-    ap.add_argument("--out", type=Path, help="default: research/out/week0/<take name>/")
+    ap.add_argument("--out", type=Path, help="default: research/out/sketches/<take name>/")
     ap.add_argument("--bin", type=Path, default=precheck.DEFAULT_BIN)
     args = ap.parse_args()
     if not args.bin.exists():
@@ -409,7 +409,7 @@ def write_page(out: Path, data: dict, legend: str | None = None) -> Path:
 
     The page's script is syntax-checked with node when node is installed: a
     script that does not parse leaves a page that looks fine and plays
-    nothing, which is how round 2's page shipped.
+    nothing, which is how one listening page once shipped.
     """
     page = Path(__file__).with_name("page.html").read_text().replace("/*DATA*/null", json.dumps(data))
     if legend:

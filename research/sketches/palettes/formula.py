@@ -82,7 +82,7 @@ S = 128  # slots (16ths) in an 8-bar loop; loops of other even bar counts use ba
 
 
 def loop_slots(loop):
-    """16ths in the loop. Even bar counts of 4 or more; 8 bars is 128, as in round 3."""
+    """16ths in the loop. Even bar counts of 4 or more; 8 bars is 128, as in loop.py's loops."""
     return int(round(loop.n / (loop.sixteenth * loop.sr) / 32)) * 32
 
 
@@ -281,7 +281,7 @@ def render_loop(loop, params, roll):
     """Any even bar count of 4 or more. Bars 5-8 of an 8-bar loop are the second half of a shorter one.
 
     A loop that is not 8 bars returns a tail past loop.n (the last hits and the bass note still ringing, nothing new
-    starts) for the caller to let into whatever comes next; 8 bars returns exactly loop.n samples, as in round 3."""
+    starts) for the caller to let into whatever comes next; 8 bars returns exactly loop.n samples, as in loop.py's loops."""
     sr = loop.sr
     r = STEP / loop.sixteenth
     S = loop_slots(loop)

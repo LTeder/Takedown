@@ -15,7 +15,7 @@ aliased). Light kicks and snares are quiet ghosts that mostly just pull and open
 (sevenths, ninths, detuned doubles, higher octaves) and the end of the loop breaks into
 granular stutters of the bed. Loops of any even bar count from 4 work: "bars 5-8" means the second half.
 
-Abstract sections (`render_section`, round 4): the same bank, played as a pad. Hum and whistle: resonators on the
+Abstract sections (`render_section`, used by form.py): the same bank, played as a pad. Hum and whistle: resonators on the
 sung note (and its octave and fifth) and on a diatonic chord that changes about a bar at a time to hold most of what
 was sung, excited by the founder's own breath and voice (scrambled to air) mixed with the take's noise colours. The pad
 breathes with the founder's level in dB. The only rhythm is the palette's own kick (the bed collapsing) or snare

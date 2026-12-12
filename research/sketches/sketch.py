@@ -1,4 +1,4 @@
-"""Week 0 sound sketch: the voices and palettes `render.py` plays a take through.
+"""Sound sketch: the voices and palettes `render.py` plays a take through.
 
 Throwaway numpy synthesis, written to find out whether sounds designed here,
 driven by a mouth performance, are exciting, before the Rust engine exists.

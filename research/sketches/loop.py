@@ -1,9 +1,9 @@
-"""Week 0, round 2: turn a take into a loop, and play the loop through palettes.
+"""Turn a take into a loop, and play the loop through palettes.
 
-    uv run python week0/loop.py TAKE.wav [--palettes NAME ...] [--rolls 2] [--bars 8] [--out DIR]
+    uv run python sketches/loop.py TAKE.wav [--palettes NAME ...] [--rolls 2] [--bars 8] [--out DIR]
 
-Round 1 (`render.py`) replayed the whole take one hit at a time and the
-founder found it unmusical and not rhythmic enough. This round takes the
+The whole-take replay (`render.py`) replayed the whole take one hit at a time and the
+founder found it unmusical and not rhythmic enough. A loop takes the
 performance as a source of material and feel rather than a score: it finds
 the tempo and groove of the beatboxed stretches, picks the tightest two bars
 as a pattern and another two as a fill, and turns the most melodic hummed
@@ -18,7 +18,7 @@ How (all lens-like decisions; evidence is untouched):
   split into snare and hat by how much of their 1-16 kHz energy sits above
   8 kHz, with the boundary halfway between the pattern's backbeat hits and
   its off-beat 8ths: the snare is whatever sound lands on beats 2 and 4. In the founder's take the
-  backbeat sound is loud between 1 and 8 kHz and round 1's brightness
+  backbeat sound is loud between 1 and 8 kHz and the replay's brightness
   split had called it a hat, which left the loop with no backbeat.
 - **Tempo.** Hits become a velocity-weighted pulse train at 200 Hz over the
   beatboxed stretches (where hits are dense and pitch is rare). Its
@@ -44,7 +44,7 @@ loop, reusable with `--from-loop` to skip analysis), `mouth-kit.wav` (your own
 hit sounds re-sequenced into the loop, with a sine bass, for reference),
 `loop.json` (tempo, grid, pattern, notes) and `index.html`.
 
-A palette in `sketch.PALETTES` or `week0/palettes/<name>.py` (a module that
+A palette in `sketch.PALETTES` or `sketches/palettes/<name>.py` (a module that
 defines `PALETTE`) renders with its hit and phrase voices; a palette with a
 `render_loop(loop, params, roll)` function renders the whole loop itself
 (for example through a plugin host).
@@ -71,7 +71,7 @@ import sketch
 FRAME_HZ = render.FRAME_HZ
 OVER = render.OVER
 PALETTE_DIR = Path(__file__).with_name("palettes")
-BASS_GAIN = 0.4  # round-1 phrase voices were levelled for a hum on its own; under a beat they sit lower
+BASS_GAIN = 0.4  # the replay's phrase voices were levelled for a hum on its own; under a beat they sit lower
 KRUMHANSL_MAJOR = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
 KRUMHANSL_MINOR = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
 MAJOR, MINOR = (0, 2, 4, 5, 7, 9, 11), (0, 2, 3, 5, 7, 8, 10)
@@ -516,7 +516,7 @@ def mouth_kit(loop: Loop) -> np.ndarray:
 
 
 def load_palettes(names: list[str] | None) -> dict[str, sketch.Palette]:
-    """Round-1 palettes plus `palettes/<name>.py`; with `names`, only those modules are imported."""
+    """The replay's palettes (`sketch.PALETTES`) plus `palettes/<name>.py`; with `names`, only those modules are imported."""
     pals = dict(sketch.PALETTES)
     for path in sorted(PALETTE_DIR.glob("*.py")) if PALETTE_DIR.is_dir() else []:
         if path.name.startswith("_") or (names and path.stem not in names):
@@ -539,7 +539,7 @@ def main() -> None:
     ap.add_argument("--palettes", nargs="+", metavar="NAME[:ROLLS]")
     ap.add_argument("--rolls", type=int, default=2)
     ap.add_argument("--bars", type=int, default=8, choices=(4, 8, 16))
-    ap.add_argument("--out", type=Path, help="default: research/out/week0/<take>-loop/")
+    ap.add_argument("--out", type=Path, help="default: research/out/sketches/<take>-loop/")
     ap.add_argument("--bin", type=Path, default=precheck.DEFAULT_BIN)
     ap.add_argument("--from-loop", type=Path, metavar="LOOP.pkl", help="reuse an extracted loop (written as loop.pkl by a previous run)")
     args = ap.parse_args()

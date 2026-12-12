@@ -1,6 +1,6 @@
 """Measure loop renders, since Claude cannot listen to them.
 
-    uv run python week0/measure.py LOOP_DIR [NAME ...] [--png OUT.png]
+    uv run python sketches/measure.py LOOP_DIR [NAME ...] [--png OUT.png]
 
 Reads `loop.pkl` and `<NAME>.wav` from LOOP_DIR (every WAV there if no
 names are given) and prints one row per render. None of these numbers say

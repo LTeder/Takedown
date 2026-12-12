@@ -1,14 +1,14 @@
-"""Week 0, round 4: the whole take as a piece.
+"""The whole take as a piece.
 
-    uv run python week0/form.py TAKE.wav --palettes formula pulsar:2 prepared:2 breath [--bars 36] [--out DIR]
-    uv run python week0/form.py TAKE.wav --from-form out/week0/TAKE-form/form.pkl --palettes formula
-    uv run python week0/form.py TAKE.wav --from-form ... --piece "mix=beat:formula:2/pulsar:2;hum:breath;whistle:pulsar:2;noise:chaos:2"
+    uv run python sketches/form.py TAKE.wav --palettes formula pulsar:2 prepared:2 breath [--bars 36] [--out DIR]
+    uv run python sketches/form.py TAKE.wav --from-form out/sketches/TAKE-form/form.pkl --palettes formula
+    uv run python sketches/form.py TAKE.wav --from-form ... --piece "mix=beat:formula:2/pulsar:2;hum:breath;whistle:pulsar:2;noise:chaos:2"
 
-Round 3's verdict: several renders worth using, but "I'm getting tired of
-this beat and wish there were some more abstract sections". Rounds 2 and 3
-looped two bars of a 179 s take. The take itself is a suite: beatboxed
+The verdict on the six-idea loops: several renders worth using, but "I'm getting tired of
+this beat and wish there were some more abstract sections". The loops
+played two bars of a 179 s take. The take itself is a suite: beatboxed
 stretches with different patterns, hummed phrases, low hums with sparse
-kicks, a whistle and a dense noise passage. This round follows that arc,
+kicks, a whistle and a dense noise passage. A piece follows that arc,
 compressed to about 36 bars at the performed tempo, so the abstract
 sections come from what the founder performed, not from invention, and the
 performance still drives every section.
@@ -46,7 +46,7 @@ How (all lens-like decisions; evidence is untouched):
   still turn up as fills, which makes them builds. The whole piece
   shares one tempo and swing, from the strongest beat section. The bassline
   (the take's most melodic 10 s, in its key) is spread over each beat
-  section as in round 2. Each beat section is a `loop.Loop` of its own
+  section as in loop.py. Each beat section is a `loop.Loop` of its own
   length, so every palette's `render_loop` renders it.
 - **Abstract sections** (hum, whistle, noise) carry the section's notes
   (snapped to the key, and as sung), its pitch contour and level above the
@@ -271,7 +271,7 @@ def notes_between(fr: np.ndarray, tonal: np.ndarray, floor: float, a: int, b: in
 
 
 def bassline(notes: list[tuple], root: int, scale: tuple, hits: list, bars: int, six: float, sr: int) -> list:
-    """Round 2's bassline: the notes spread over `bars`, plucked on every kick and note change."""
+    """loop.py's bassline: the notes spread over `bars`, plucked on every kick and note change."""
     if len(notes) < 2:
         return []
     mids = [lp.snap(m, root, scale) for _, _, m, *_ in notes]
@@ -565,7 +565,7 @@ def main() -> None:
     ap.add_argument("--piece", nargs="*", default=[], metavar="NAME=KIND:PAL[:ROLL][/PAL[:ROLL]];...")
     ap.add_argument("--bars", type=int, default=36, help="about how long the piece is")
     ap.add_argument("--only", nargs="*", choices=KINDS, help="render only these section kinds (the rest silent), to work on them")
-    ap.add_argument("--out", type=Path, help="default: research/out/week0/<take>-form/")
+    ap.add_argument("--out", type=Path, help="default: research/out/sketches/<take>-form/")
     ap.add_argument("--bin", type=Path, default=precheck.DEFAULT_BIN)
     ap.add_argument("--from-form", type=Path, metavar="FORM.pkl")
     args = ap.parse_args()

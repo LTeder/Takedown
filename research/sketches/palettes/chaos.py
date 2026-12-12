@@ -32,8 +32,8 @@ backbeats, short bursts, kick on every founder kick, reversed ring, tanh
 kick) or "poly" (the snare network fires every 6 sixteenths, three against
 four, long folds, wide ratios), then jitters inside it. Roll 1 is half-time.
 
-Round 4, the take as a piece: `render_loop` takes any even bar count of 4 or more (the escalation is spread over the
-bars, so "bars 5-8" is the second half of whatever length; at 8 bars it is exactly round 3), and `render_section` plays the
+For form.py's pieces: `render_loop` takes any even bar count of 4 or more (the escalation is spread over the
+bars, so "bars 5-8" is the second half of whatever length; at 8 bars it is exactly the loop.py version), and `render_section` plays the
 founder's hums, whistle and noise in the same world:
 
 - hum and whistle: a lead network sits on the sung note (tuned by measurement, since the folded loop pulls a ring sharp)
@@ -382,7 +382,7 @@ def render_loop(loop, p: dict, roll: int) -> np.ndarray:
             m = signal.resample_poly(m, OVER, 1)
         return sketch.norm(m) if len(m) else None
 
-    nb = max(1, int(round(loop.n / (16 * six))))  # bars in this loop (8 in round 3; the form's beat sections have 4 or 6)
+    nb = max(1, int(round(loop.n / (16 * six))))  # bars in this loop (8 in loop.py's loops; the form's beat sections have 4 or 6)
     bar_esc = [ESC[min(7, b * 8 // nb)] for b in range(nb)]  # the escalation spread over the bars: the second half is "bars 5-8"
 
     def esc(slot):

@@ -16,7 +16,7 @@ use crate::timbre::LOUDNESS_FLOOR_DB;
 /// Which percentile of frame loudness is the floor. Beatbox takes are mostly
 /// gaps between hits, so the quietest tenth is room tone; in a take with no
 /// gaps it is the quietest stretch of sound, still a fair floor for "level
-/// above". The research lens has used the same percentile since round 1.
+/// above". The Python sketches use the same percentile.
 pub const FLOOR_PERCENTILE: f64 = 10.0;
 
 /// The take's noise floor in dB A-weighted, from its per-frame loudness

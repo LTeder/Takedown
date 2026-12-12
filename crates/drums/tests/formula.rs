@@ -1,7 +1,7 @@
 //! The formula voice against the Python sketch it was ported from, and
 //! against the render contract's laws.
 //!
-//! `fixtures/formula.json` is written by `research/week0/formula_export.py
+//! `fixtures/formula.json` is written by `research/sketches/formula_export.py
 //! --fixture` from a synthetic loop: one case per kind of roll (as is, half-time,
 //! double-time, built on the fill), each with the sketch's own output.
 

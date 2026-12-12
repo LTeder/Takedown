@@ -287,7 +287,7 @@ class Score:
         self.bs = np.array([b.start for b in loop.bass])
         self.bm = np.array([b.midi for b in loop.bass])
         self.six = loop.sixteenth
-        self.bars = max(2, int(round(loop.n / (16 * self.six * self.sr))))  # 4, 6 or 8; what round 3 calls "bars 5-8" is the second half
+        self.bars = max(2, int(round(loop.n / (16 * self.six * self.sr))))  # 4, 6 or 8; what the loop version calls "bars 5-8" is the second half
         self.half = self.bars // 2
         self.mask_from = int(round(p["mask_from"] * self.bars / 8))
         self.hits = self.shape(sorted(loop.hits, key=lambda h: h.sample))

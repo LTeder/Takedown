@@ -11,7 +11,7 @@ The target palette is SOPHIE, Death Grips, JPEGMAFIA and Aphex Twin: hard, desig
 Pre-alpha. Two things run today.
 
 - **`takedown analyze`**, the analyser. It reads a WAV and writes the evidence (pitch candidates and a default decode, voicing, loudness, brightness, breathiness, onset candidates) per 5 ms control frame. On AVP, onset F1 at +/-25 ms is 92.4, and within 0.1 points of that when the audio is turned down by 30 dB. Pitch on Vocadito scores 98.8 RPA. Numbers and open findings are in [docs/STATUS.md](docs/STATUS.md).
-- **The research renders** in `research/week0/`: throwaway Python that plays a take through designed palettes and writes a listening page (`index.html`) for judging them by ear. They are how the sounds are being found before the Rust engine exists. Round 4 groundwork (`form.py`, which cuts a take into beat, hum, whistle and noise sections and renders it as a piece) is committed.
+- **The research renders** in `research/sketches/`: throwaway Python that plays a take through designed palettes and writes a listening page (`index.html`) for judging them by ear. They are how the sounds are being found before the Rust engine exists. Round 4 groundwork (`form.py`, which cuts a take into beat, hum, whistle and noise sections and renders it as a piece) is committed.
 
 There is no voice engine, MIDI writer, plugin or window yet. `crates/app` prints its version and exits.
 

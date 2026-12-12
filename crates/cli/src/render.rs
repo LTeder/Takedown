@@ -2,7 +2,7 @@
 //! contract's driver, to a mono 32-bit float WAV at the export's rate.
 //!
 //! The only voice so far is `formula`, from an export written by
-//! `research/week0/formula_export.py`. The track holds `--cycles` loops (2 by
+//! `research/sketches/formula_export.py`. The track holds `--cycles` loops (2 by
 //! default): the sketch's tables are circular, so the first loop primes the
 //! state the later ones start from. `--last-cycle` writes only the last loop,
 //! which is what the sketch renders; `--no-dc-block` leaves out the 12 Hz

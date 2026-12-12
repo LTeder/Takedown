@@ -3,7 +3,7 @@
 //! absolute output sample.
 //!
 //! Every float operation is the sketch's, in the sketch's order
-//! (`research/week0/palettes/formula.py`, `render_loop`), so the integer
+//! (`research/sketches/palettes/formula.py`, `render_loop`), so the integer
 //! counter comes out identical.
 
 /// Counts per 16th: bit 11 of the counter flips every 16th.

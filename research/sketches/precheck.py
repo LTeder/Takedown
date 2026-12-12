@@ -1,12 +1,12 @@
-"""Week 0 pre-check (MASTER-PLAN §5): beatbox fills to drum MIDI, hums to MPE.
+"""Pre-check: beatbox fills to drum MIDI, hums to MPE.
 
-    uv run python week0/precheck.py fills FILL1.wav FILL2.wav ... [--kick K.wav --snare S.wav --hat H.wav]
-    uv run python week0/precheck.py hums HUM1.wav HUM2.wav ...
+    uv run python sketches/precheck.py fills FILL1.wav FILL2.wav ... [--kick K.wav --snare S.wav --hat H.wav]
+    uv run python sketches/precheck.py hums HUM1.wav HUM2.wav ...
 
 Throwaway: it exists to answer "does driving designed sounds from my own
 performance excite me?" before the real lens, drums crate and midi crate
 exist. It runs `takedown analyze` on each take and writes, under
-`out/week0/` by default:
+`out/sketches/` by default:
 
 fills  `<take>.fills.mid`: one note per picked onset on channel 10 with
        General MIDI drum notes, one track per role (kick 36, snare 38,
@@ -48,7 +48,7 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
-OUT = REPO / "research" / "out" / "week0"
+OUT = REPO / "research" / "out" / "sketches"
 DEFAULT_BIN = REPO / "target" / "release" / ("takedown.exe" if sys.platform == "win32" else "takedown")
 
 FRAME_HZ = 200
@@ -347,7 +347,7 @@ def main() -> None:
     for r in ROLES:
         ap.add_argument(f"--{r}", type=Path, metavar="WAV",
                         help=f"fills only: a teach take of about ten {r}s, each on its own")
-    ap.add_argument("--out", type=Path, default=OUT, help="default: research/out/week0/")
+    ap.add_argument("--out", type=Path, default=OUT, help="default: research/out/sketches/")
     ap.add_argument("--bin", type=Path, default=DEFAULT_BIN)
     args = ap.parse_args()
     if not args.bin.exists():
