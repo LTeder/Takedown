@@ -1,6 +1,6 @@
 [package]
 name = "takedown-drums"
-description = "Takedown: drums crate"
+description = "Takedown: drum and texture voices behind the render contract"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,13 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+takedown-core.workspace = true
+takedown-render.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+takedown-render = { workspace = true, features = ["testkit"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true

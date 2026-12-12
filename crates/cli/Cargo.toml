@@ -15,10 +15,12 @@ path = "src/main.rs"
 [dependencies]
 takedown-core.workspace = true
 takedown-evidence.workspace = true
+takedown-drums.workspace = true
 hound.workspace = true
 
 [dev-dependencies]
 hound.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

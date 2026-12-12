@@ -95,6 +95,23 @@ uv run python week0/sections.py out/week0/TAKE-r4/form.pkl out/week0/TAKE-r4/{mo
 
 `week0/precheck.py` is the earlier version of this test: it writes drum MIDI and MPE for your own synths instead of audio (`fills` and `hums` subcommands; teach takes with `--kick --snare --hat` raise role accuracy to about 73%, per `docs/DECISIONS.md` 2026-11-09). It still works and nothing depends on it.
 
+## Formula in Rust
+
+The first Rust voice, `takedown_drums::formula`, is the formula sketch behind the render contract. The path in still starts in Python: `loop.py` finds the loop, and `week0/formula_export.py` writes one roll's hits and bass plucks per 16th slot, with the roll's settings, to JSON that `takedown render` plays.
+
+```bash
+cargo build --release -p takedown-cli
+cd research
+uv run python week0/formula_export.py out/week0/TAKE-loop/loop.pkl --roll 2 --out out/week0/rust-formula
+../target/release/takedown render out/week0/rust-formula/formula-2.json --voice formula \
+    --out out/week0/rust-formula/rust-2.wav --last-cycle
+uv run python week0/formula_export.py --compare out/week0/rust-formula/formula-2.json out/week0/rust-formula/rust-2.wav
+uv run python week0/formula_export.py out/week0/TAKE-loop/loop.pkl --page out/week0/rust-formula/gate \
+    --ref out/week0/TAKE-loop/mouth-kit.wav
+```
+
+The export also saves the sketch's own render of the same roll: its byte stream before the DC blocker (`.ref-bytes.npy`) and after it (`.ref-blocked.npy`), plus `python-<roll>.wav` at listening level. `takedown render` writes a mono 32-bit float WAV. `--cycles N` (default 2) sets how many loops the track holds; the first only primes the voice's wrapping state. `--last-cycle` writes the loop the sketch renders, and `--no-dc-block` writes the exact 8-bit bytes. `--compare` reports parity: with `--raw` (a `--no-dc-block` render) it counts equal bytes; without it, it gives the difference after 0.2 s, a listening copy and a spectrogram PNG. `--page` builds the gate's blind pool. `--fixture PATH` rewrites the committed test fixture from a synthetic loop: run it after changing `formula.py` or the exporter, and the Rust parity tests say whether the voice still matches.
+
 ## Opening a listening page
 
 Every page (`index.html` from `render.py`, `loop.py` and `form.py`) loads all its audio at once (`preload = "auto"`) and `render.py` says to open it from disk, so `open out/week0/TAKE/index.html` is the tested route here; switching and seeking work that way. Nothing in the repo starts a web server.

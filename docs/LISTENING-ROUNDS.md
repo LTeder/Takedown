@@ -109,6 +109,13 @@ Open `index.html` from disk. Everything below is in `research/week0/page.html`.
 - **Changed.** Pending the founder's call on the next step (see STATUS, Next).
 
 
+### Session 3 gate: Formula in Rust (ready 2026-12-12)
+
+- **Played.** Round 3's 8-bar loop (17.6 s, 109 BPM) through formula at roll 1 (as performed) and roll 2 (double-time), three ways each: the Rust voice, the Python sketch, and a control. The control is the Rust voice playing the founder's hits shuffled in role, velocity, brightness and length, times kept. Six renders, levels matched as in every round. The reference row is his own sounds re-sequenced (round 3's `mouth-kit.wav`). Page: `research/out/week0/rust-formula/gate/index.html`.
+- **Measured, not heard.** Rust and Python are the same bytes; their 16-bit files agree within 1 LSB after the first 0.2 s. The difference is at each loop restart: Python's file opens with a 13 ms DC step that Rust's has not. The controls lie 6.2 dB (roll 1) and 5.2 dB (roll 2) from the real renders by mean band difference, where rolls 1 and 2 lie 8.5 dB apart.
+- **What the gate asks** (MASTER-PLAN, "The gate, re-baselined"): continue if he cannot tell Rust from Python or prefers Rust, and the control is audibly worse, with a reason per verdict. The first half is settled by construction, so the control is the question.
+- **Verdicts.** Pending.
+
 ## Log entry template
 
 ```
