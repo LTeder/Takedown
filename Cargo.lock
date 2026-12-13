@@ -504,6 +504,7 @@ dependencies = [
  "serde",
  "serde_json",
  "takedown-core",
+ "takedown-evidence",
  "takedown-lens",
  "takedown-midi",
  "takedown-render",
