@@ -2,6 +2,7 @@
 
     uv run python sketches/formula_export.py LOOP.pkl --roll 2 --out DIR           # export + Python reference
     uv run python sketches/formula_export.py --compare DIR/formula-2.json RUST.wav [--raw]   # parity of a Rust render
+        # RUST.wav: cargo run --release -p takedown-drums --example render_export -- DIR/formula-2.json --out RUST.wav --last-cycle
     uv run python sketches/formula_export.py --fixture ../crates/drums/tests/fixtures/formula.json
     uv run python sketches/formula_export.py LOOP.pkl --page DIR --ref REF.wav          # the blind gate page
 
@@ -22,7 +23,9 @@ times kept, played by the Rust voice), with REF.wav as the unblinded reference r
 
 `--fixture` writes the committed parity fixture from a synthetic loop (no founder data): one case
 per kind of roll, each with an FNV-1a hash of the whole byte stream, sampled bytes for finding a
-mismatch, and sampled DC-blocked values.
+mismatch, and sampled DC-blocked values. The fixture also records the (quantised) input loop and each
+case's `rel` and `off`, so the Rust remap (`crates/drums/src/formula/arrange.rs`) can be checked
+against the export's hits and plucks.
 """
 
 from __future__ import annotations
@@ -184,6 +187,15 @@ def synthetic_loop():
     return lp.Loop(sr=sr, n=n, bpm=bpm, swing=swing, key="A minor", hits=hits, bass=bass)
 
 
+def loop_record(loop) -> dict:
+    """The loop the fixture's cases were exported from, for the Rust remap's parity test."""
+    return dict(sr=int(loop.sr), bpm=float(loop.bpm), n=int(loop.n), sixteenth=float(loop.sixteenth),
+                swing=float(loop.swing),
+                hits=[dict(sample=int(h.sample), slot=int(h.slot), role=h.role, vel=float(h.vel),
+                           bright=float(h.bright), dur=float(h.dur)) for h in loop.hits],
+                bass=[dict(start=int(b.start), end=int(b.end), midi=int(b.midi), vel=float(b.vel)) for b in loop.bass])
+
+
 def fixture(path: Path) -> None:
     F = load_formula()
     loop = quantised(synthetic_loop())
@@ -205,14 +217,14 @@ def fixture(path: Path) -> None:
         for a, b in skip:
             keep[a:b] = False
         idx = [i for i in range(settle, len(hpf), 2003) if keep[i]]
-        out.append(dict(name=name, export=ex,
+        out.append(dict(name=name, rel=p["rel"], off=int(p["off"]), export=ex,
                         bytes=dict(fnv1a64=fnv1a64(masked(byte, skip).tobytes()), len=int(len(byte)), every=499,
                                    sampled=[int(x) for x in masked(byte, skip)[::499]], skip=skip),
                         blocked=dict(at=idx, values=[float(hpf[i]) for i in idx])))
         print(f"{name:7s} kick {p['kick']} bass {p['bv']} hold {p['hold']} bits {p['outbits']}: "
               f"{len(ex['hits'])} hits, {len(ex['plucks'])} plucks, {len(skip)} approximate")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(dict(format=FORMAT + "-fixture", version=VERSION, cases=out), indent=0) + "\n")
+    path.write_text(json.dumps(dict(format=FORMAT + "-fixture", version=VERSION, loop=loop_record(loop), cases=out), indent=0) + "\n")
     print(f"wrote {path}")
 
 
@@ -275,7 +287,7 @@ def plot(path: Path, py: np.ndarray, rust: np.ndarray, sr: int, title: str) -> f
 
 
 def main_compare(args) -> None:
-    """`RUST.wav` is `takedown render ... --last-cycle`: exactly one loop."""
+    """`RUST.wav` is `render_export ... --last-cycle`: exactly one loop."""
     ex = json.loads(args.compare[0].read_text())
     stem = args.compare[0].with_suffix("")
     byte_ref = np.load(stem.parent / f"{stem.name}.ref-bytes.npy").astype(np.int64)
@@ -312,10 +324,10 @@ def control(loop, seed: int):
 
 
 def rust(bin_: Path, export_json: Path, out: Path) -> np.ndarray:
-    run = subprocess.run([str(bin_), "render", str(export_json), "--voice", "formula", "--out", str(out), "--last-cycle"],
+    run = subprocess.run([str(bin_), str(export_json), "--out", str(out), "--last-cycle"],
                          capture_output=True, text=True, check=False)
     if run.returncode != 0:
-        raise SystemExit(f"takedown render failed: {run.stderr.strip()}")
+        raise SystemExit(f"render_export failed: {run.stderr.strip()}")
     return wavfile.read(out)[1].astype(np.float64)
 
 
@@ -325,7 +337,7 @@ def main_page(args) -> None:
         obj = pickle.load(f)
     loop = quantised(obj[0] if isinstance(obj, tuple) else obj)
     if not args.bin.exists():
-        raise SystemExit(f"{args.bin} not found: run `cargo build --release -p takedown-cli` first")
+        raise SystemExit(f"{args.bin} not found: run `cargo build --release -p takedown-drums --example render_export` first")
     out = args.page
     work = out / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -375,7 +387,7 @@ def main() -> None:
     ap.add_argument("--fixture", type=Path)
     ap.add_argument("--page", type=Path, metavar="DIR", help="the gate's blind pool and listening page")
     ap.add_argument("--ref", type=Path, help="--page: the reference row, one loop long")
-    ap.add_argument("--bin", type=Path, default=HERE.parent.parent / "target" / "release" / "takedown")
+    ap.add_argument("--bin", type=Path, default=HERE.parent.parent / "target" / "release" / "examples" / "render_export")
     ap.add_argument("--compare", type=Path, nargs=2, metavar=("EXPORT.json", "RUST.wav"))
     ap.add_argument("--raw", action="store_true", help="--compare: the Rust render was made without the DC blocker; compare bytes")
     args = ap.parse_args()

@@ -87,11 +87,11 @@ uv run python sketches/form.py TAKE.wav --palettes breath:1 formula:2 pulsar:2 p
 
 `--palettes NAME[:LEAD]` makes one piece per palette. `--piece "NAME=KIND:PAL[:ROLL][/PAL[:ROLL]];..."` names a palette and variant for each kind of section; `/` alternates palettes between beat sections. `--from-form FORM.pkl` reuses a saved form; `--only` renders some kinds (`beat`, `hum`, `whistle`, `noise`) and leaves the rest silent. It writes `<piece>.wav`, `mouth.wav` (your own material in the same form), `form.pkl`, `form.json`, `piece_loop.pkl` and `index.html`.
 
-**`sketches/formula_export.py`: bridge to the Rust Formula voice.** Writes one variant's hits and bass plucks per 16th slot, with its settings, as JSON for `takedown render`. It also saves the sketch's own render: the byte stream before the DC blocker (`.ref-bytes.npy`), after it (`.ref-blocked.npy`), and `python-<roll>.wav` at listening level.
+**`sketches/formula_export.py`: bridge to the Rust Formula voice.** Writes one variant's hits and bass plucks per 16th slot, with its settings, as JSON for the Rust voice's `render_export` example (`takedown render take.wav` arranges the loop in Rust and needs no export; the export stays for parity). It also saves the sketch's own render: the byte stream before the DC blocker (`.ref-bytes.npy`), after it (`.ref-blocked.npy`), and `python-<roll>.wav` at listening level.
 
 ```bash
 uv run python sketches/formula_export.py out/sketches/TAKE-loop/loop.pkl --roll 2 --out out/sketches/rust-formula
-../target/release/takedown render out/sketches/rust-formula/formula-2.json --voice formula \
+cargo run --release -p takedown-drums --example render_export -- out/sketches/rust-formula/formula-2.json \
     --out out/sketches/rust-formula/rust-2.wav --last-cycle
 uv run python sketches/formula_export.py --compare out/sketches/rust-formula/formula-2.json out/sketches/rust-formula/rust-2.wav
 uv run python sketches/formula_export.py --fixture ../crates/drums/tests/fixtures/formula.json
@@ -99,9 +99,9 @@ uv run python sketches/formula_export.py out/sketches/TAKE-loop/loop.pkl --page 
     --ref out/sketches/TAKE-loop/mouth-kit.wav
 ```
 
-`takedown render` writes a mono 32-bit float WAV. `--cycles N` (default 2) sets how many loops the track holds; the first only primes the voice's wrapping state. `--last-cycle` writes the loop the sketch renders, and `--no-dc-block` writes the exact 8-bit bytes. `--compare` reports parity: with `--raw` (a `--no-dc-block` render) it counts equal bytes; without it, it gives the difference after 0.2 s, a listening copy and a spectrogram PNG. `--fixture PATH` rewrites the committed test fixture from a synthetic loop (the path above is the one the Rust tests read): run it after changing `palettes/formula.py` or the exporter, then `cargo test -p takedown-drums` says whether the voice still matches. `--page DIR` builds the Formula port check page: the Rust voice, the Python sketch and a shuffled-hits control, blind. Parity is a measurement; the page is not needed to settle it.
+`render_export` writes a mono 32-bit float WAV. `--cycles N` (default 2) sets how many loops the track holds; the first only primes the voice's wrapping state. `--last-cycle` writes the loop the sketch renders, and `--no-dc-block` writes the exact 8-bit bytes. `--compare` reports parity: with `--raw` (a `--no-dc-block` render) it counts equal bytes; without it, it gives the difference after 0.2 s, a listening copy and a spectrogram PNG. `--fixture PATH` rewrites the committed test fixture from a synthetic loop (the path above is the one the Rust tests read): run it after changing `palettes/formula.py` or the exporter, then `cargo test -p takedown-drums` says whether the voice still matches. `--page DIR` builds the Formula port check page: the Rust voice, the Python sketch and a shuffled-hits control, blind. Parity is a measurement; the page is not needed to settle it.
 
-**`sketches/lens_fixture.py` and `sketches/lens_compare.py`: the Rust lens against the sketches.** `lens_fixture.py` synthesises a beatboxed take from a counter hash, runs this folder's lens (`render.py`, `loop.py`) on it step by step and writes `crates/lens/tests/fixtures/lens.json`; run it after changing either, then `cargo test -p takedown-lens`. `lens_compare.py` runs both lenses on a real take and prints where they agree; `--pickle` writes the Rust-found loop, with this folder's hum bass over its kicks, for `formula_export.py`.
+**`sketches/lens_fixture.py` and `sketches/lens_compare.py`: the Rust lens against the sketches.** `lens_fixture.py` synthesises a beatboxed take from a counter hash, runs this folder's lens (`render.py`, `loop.py`) on it step by step and writes `crates/lens/tests/fixtures/lens.json`; run it after changing either, then `cargo test -p takedown-lens`. `lens_compare.py` runs both lenses on a real take and prints where they agree; `--pickle` writes the Rust-found loop and its Rust bassline for `formula_export.py`.
 
 ```bash
 uv run python sketches/lens_fixture.py

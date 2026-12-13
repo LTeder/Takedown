@@ -483,6 +483,7 @@ dependencies = [
  "takedown-core",
  "takedown-drums",
  "takedown-evidence",
+ "takedown-lens",
 ]
 
 [[package]]
@@ -499,9 +500,11 @@ dependencies = [
 name = "takedown-drums"
 version = "0.1.0"
 dependencies = [
+ "hound",
  "serde",
  "serde_json",
  "takedown-core",
+ "takedown-lens",
  "takedown-render",
 ]
 

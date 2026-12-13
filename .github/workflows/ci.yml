@@ -33,3 +33,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo build --workspace --all-targets
       - run: cargo test --workspace
+      # The one command on a synthetic take, built with the test profile the
+      # step above already compiled (opt-level 2).
+      - name: Smoke test of takedown render
+        shell: bash
+        run: |
+          mkdir -p target/smoke
+          cargo run --profile test -p takedown-cli --example synthetic_take -- target/smoke/take.wav
+          cargo run --profile test -p takedown-cli -- render target/smoke/take.wav --out target/smoke/loop.wav
+          test -s target/smoke/loop.wav

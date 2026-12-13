@@ -30,6 +30,7 @@
 //! The ghosts, blips and buzz belong to no event, so they sound only while the
 //! lens keeps the voice active.
 
+mod arrange;
 mod grid;
 mod lens;
 mod terms;
@@ -41,6 +42,7 @@ use takedown_render::contract::{
     BackendInfo, BoundKind, BoundTrack, BoundTrigger, Prepared, RenderBackend,
 };
 
+pub use arrange::{BassIn, Rel, Variant, arrange, loop_slots, q7, remap};
 pub use grid::{Grid, STEP};
 pub use lens::{
     Built, Export, ExportHit, ExportPluck, FORMAT, LensError, SCHEMA_VERSION, build, read_export,

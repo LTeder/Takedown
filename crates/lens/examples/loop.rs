@@ -9,8 +9,8 @@
 //! `research/sketches/loop.py`'s `loop.json`), and the hum's key, notes and
 //! the bass plucks over the loop. `--json` writes the take's events, the loop
 //! and the bass for `research/sketches/lens_compare.py`, which compares
-//! them with the sketches' lens and can render the loop through Formula. This
-//! is a measuring tool until `takedown render take.wav` exists.
+//! them with the sketches' lens and can render the loop through Formula. It
+//! is a measuring tool; `takedown render take.wav` is the command.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

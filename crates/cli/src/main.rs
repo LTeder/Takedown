@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! takedown analyze IN.wav [--frames FRAMES.csv] [--onsets ONSETS.csv]
-//! takedown render EXPORT.json --voice formula --out OUT.wav [--cycles N] [--last-cycle] [--no-dc-block]
+//! takedown render TAKE.wav [--out OUT.wav] [--bars 4|8|16] [--variant as-played|half-time|double-time|fill]
 //! ```
 //!
 //! `analyze` writes one CSV row per 200 Hz control frame (to stdout unless
@@ -10,7 +10,8 @@
 //! strength and the default pick. The CSV exists so `research/eval` can score
 //! against the literature with mir_eval; it is an output format, not a store.
 //!
-//! `render` plays a voice from an export file (see `render.rs`).
+//! `render` turns a take into one loop of the Formula voice (see `render.rs`),
+//! written to `OUT.wav`, by default `TAKE-takedown.wav` beside the take.
 
 mod analyze;
 mod render;
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: takedown analyze IN.wav [--frames FRAMES.csv] [--onsets ONSETS.csv]
-       takedown render EXPORT.json --voice formula --out OUT.wav [--cycles N] [--last-cycle] [--no-dc-block]";
+       takedown render TAKE.wav [--out OUT.wav] [--bars 4|8|16] [--variant as-played|half-time|double-time|fill]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -63,27 +64,36 @@ fn parse_analyze(args: &[String]) -> Result<analyze::Args, String> {
     })
 }
 
+/// An option's value; another option where it belongs means it is missing.
+fn value<'a>(it: &mut std::slice::Iter<'a, String>, opt: &str) -> Result<&'a String, String> {
+    it.next()
+        .filter(|v| !v.starts_with("--"))
+        .ok_or_else(|| format!("{opt} needs a value\n{USAGE}"))
+}
+
 fn parse_render(args: &[String]) -> Result<render::Args, String> {
     let mut input = None;
-    let mut voice = None;
     let mut out = None;
-    let mut cycles = 2;
-    let mut last_cycle = false;
-    let mut dc_block = true;
+    let mut bars = 8;
+    let mut variant = render::variant("as-played").expect("a known variant");
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--voice" => voice = Some(it.next().ok_or(USAGE)?.clone()),
-            "--out" => out = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
-            "--cycles" => {
-                let v = it.next().ok_or(USAGE)?;
-                cycles =
-                    v.parse().ok().filter(|&c: &u32| c >= 1).ok_or_else(|| {
-                        format!("--cycles {v}: need a whole number of at least 1")
-                    })?;
+            "--out" => out = Some(PathBuf::from(value(&mut it, "--out")?)),
+            "--bars" => {
+                let v = value(&mut it, "--bars")?;
+                bars = v
+                    .parse()
+                    .ok()
+                    .filter(|b| matches!(b, 4 | 8 | 16))
+                    .ok_or_else(|| format!("--bars {v}: a loop is 4, 8 or 16 bars"))?;
             }
-            "--last-cycle" => last_cycle = true,
-            "--no-dc-block" => dc_block = false,
+            "--variant" => {
+                let v = value(&mut it, "--variant")?;
+                variant = render::variant(v).ok_or_else(|| {
+                    format!("--variant {v}: as-played, half-time, double-time or fill")
+                })?;
+            }
             s if s.starts_with('-') => return Err(format!("unknown option {s}\n{USAGE}")),
             s if input.is_none() => input = Some(PathBuf::from(s)),
             _ => return Err(USAGE.to_string()),
@@ -91,10 +101,8 @@ fn parse_render(args: &[String]) -> Result<render::Args, String> {
     }
     Ok(render::Args {
         input: input.ok_or(USAGE)?,
-        voice: voice.ok_or(USAGE)?,
-        out: out.ok_or(USAGE)?,
-        cycles,
-        last_cycle,
-        dc_block,
+        out,
+        bars,
+        variant,
     })
 }

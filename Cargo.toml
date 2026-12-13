@@ -15,6 +15,7 @@ takedown-core = { path = "crates/core" }
 takedown-evidence = { path = "crates/evidence" }
 takedown-render = { path = "crates/render" }
 takedown-drums = { path = "crates/drums" }
+takedown-lens = { path = "crates/lens" }
 realfft = "3.5"
 hound = "3.5"
 serde = { version = "1", features = ["derive"] }

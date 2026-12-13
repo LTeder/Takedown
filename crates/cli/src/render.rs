@@ -1,60 +1,138 @@
-//! `takedown render`: a voice from an export file, through the render
-//! contract's driver, to a mono 32-bit float WAV at the export's rate.
+//! `takedown render`: a take in, one loop of the Formula voice out, with no
+//! Python. The take is analysed (`takedown_evidence::analyze`), the lens finds
+//! its hits, loop and bassline (`takedown_lens`), the loop is arranged for the
+//! variant (`takedown_drums::formula::arrange`) and the voice renders it
+//! through the render contract's driver.
 //!
-//! The only voice so far is `formula`, from an export written by
-//! `research/sketches/formula_export.py`. The track holds `--cycles` loops (2 by
-//! default): the sketch's tables are circular, so the first loop primes the
-//! state the later ones start from. `--last-cycle` writes only the last loop,
-//! which is what the sketch renders; `--no-dc-block` leaves out the 12 Hz
-//! high-pass and the voice's fixed -6 dB after it, so each sample is the
-//! 8-bit byte exactly.
+//! The output is one loop, mono 32-bit float at the take's rate, made to be
+//! looped. The voice's tables are circular (a hit near the end of the loop
+//! rings into its start), so two loops are rendered and the second is
+//! written: the loop the sketch renders, which one priming loop settles
+//! (more change nothing).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use takedown_drums::formula;
+use takedown_drums::formula::{self, BassIn, Variant};
+use takedown_evidence::analyze;
+use takedown_lens::{LoopSettings, Role, bassline, find_loop, take_hits};
+
+use crate::wav::read_mono;
 
 pub struct Args {
     pub input: PathBuf,
-    pub voice: String,
-    pub out: PathBuf,
-    pub cycles: u32,
-    pub last_cycle: bool,
-    pub dc_block: bool,
+    /// Defaults to `<take>-takedown.wav` beside the take.
+    pub out: Option<PathBuf>,
+    pub bars: u32,
+    pub variant: Variant,
+}
+
+/// The variant named on the command line.
+pub fn variant(name: &str) -> Option<Variant> {
+    match name {
+        "as-played" => Some(Variant::AsPlayed),
+        "half-time" => Some(Variant::HalfTime),
+        "double-time" => Some(Variant::DoubleTime),
+        "fill" => Some(Variant::Fill),
+        _ => None,
+    }
+}
+
+/// `<dir>/<stem>-takedown.wav` for `<dir>/<stem>.wav`.
+pub fn default_out(input: &Path) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .map_or_else(|| "take".into(), |s| s.to_string_lossy().into_owned());
+    input.with_file_name(format!("{stem}-takedown.wav"))
 }
 
 pub fn run(a: &Args) -> Result<(), String> {
-    if a.voice != "formula" {
-        return Err(format!("unknown voice {:?} (have: formula)", a.voice));
+    let out = a.out.clone().unwrap_or_else(|| default_out(&a.input));
+    if same_file(&out, &a.input) {
+        return Err(format!(
+            "{}: the output would overwrite the take",
+            out.display()
+        ));
     }
-    let bytes = std::fs::read(&a.input).map_err(|e| format!("{}: {e}", a.input.display()))?;
-    let ex = formula::read_export(&bytes).map_err(|e| format!("{}: {e}", a.input.display()))?;
-    let built = formula::build(&ex, a.cycles, a.dc_block).map_err(|e| e.to_string())?;
+    let take = read_mono(&a.input)?;
+    let x = &take.samples;
+    let analysis = analyze(x, take.sample_rate);
+    let hits = take_hits(&analysis, x);
+    let l = find_loop(&hits, x, LoopSettings { bars: a.bars })
+        .map_err(|e| format!("{}: {e}", a.input.display()))?;
+    let bass = bassline(&hits, &l);
+    let plucks: Vec<BassIn> = bass
+        .plucks
+        .iter()
+        .map(|p| BassIn {
+            start: p.start,
+            midi: i64::from(p.midi),
+            vel: p.vel,
+        })
+        .collect();
+    let ex = formula::arrange(&l, &plucks, a.variant);
+    let built = formula::build(&ex, 2, true).map_err(|e| e.to_string())?;
     let y = built.render();
-    let y = if a.last_cycle {
-        let from = built.origin() as usize;
-        &y[from..from + ex.loop_samples as usize]
-    } else {
-        &y[..]
-    };
+    let from = built.origin() as usize;
+    let one = &y[from..from + ex.loop_samples as usize];
+
+    write_wav(&out, one, take.sample_rate)?;
+
+    let count = |r: Role| hits.hits.iter().filter(|h| h.role == r).count();
+    eprintln!(
+        "take: {} hits (kick {}, snare {}, hat {}), {:.1} s",
+        hits.hits.len(),
+        count(Role::Kick),
+        count(Role::Snare),
+        count(Role::Hat),
+        x.len() as f64 / f64::from(take.sample_rate)
+    );
+    eprintln!(
+        "loop: {:.2} BPM, swing {:.3}, {} bars, {} hits, from {:.2} to {:.2} s of the take",
+        l.bpm,
+        l.swing,
+        l.bars,
+        l.hits.len(),
+        l.region.0 as f64 / takedown_lens::FRAME_HZ,
+        l.region.1 as f64 / takedown_lens::FRAME_HZ,
+    );
+    eprintln!(
+        "hum: {} notes, key {}, {} bass plucks",
+        bass.notes.len(),
+        bass.key
+            .map_or_else(|| "none".to_owned(), |k| k.to_string()),
+        bass.plucks.len()
+    );
+    eprintln!(
+        "{}: formula {:?}, {} hits, {} plucks, {:.2} s at {} Hz",
+        out.display(),
+        a.variant,
+        ex.hits.len(),
+        ex.plucks.len(),
+        one.len() as f64 / f64::from(take.sample_rate),
+        take.sample_rate
+    );
+    Ok(())
+}
+
+/// Whether two paths name one file that exists (the output may not exist yet).
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn write_wav(path: &Path, y: &[f32], sample_rate: u32) -> Result<(), String> {
     let spec = hound::WavSpec {
         channels: 1,
-        sample_rate: ex.sr,
+        sample_rate,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let fail = |e: hound::Error| format!("{}: {e}", a.out.display());
-    let mut w = hound::WavWriter::create(&a.out, spec).map_err(fail)?;
+    let fail = |e: hound::Error| format!("{}: {e}", path.display());
+    let mut w = hound::WavWriter::create(path, spec).map_err(fail)?;
     for &v in y {
         w.write_sample(v).map_err(fail)?;
     }
-    w.finalize().map_err(fail)?;
-    eprintln!(
-        "{}: {} hits, {} plucks, {:.1} s at {} Hz",
-        a.out.display(),
-        built.track().hits().len(),
-        built.track().spans().len(),
-        y.len() as f64 / f64::from(ex.sr),
-        ex.sr
-    );
-    Ok(())
+    w.finalize().map_err(fail)
 }

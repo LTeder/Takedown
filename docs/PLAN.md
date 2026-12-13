@@ -73,11 +73,11 @@ Voice, Palette a backend plus its mangle chain and body preset                  
 
 ```
 take.wav -> evidence (built) -> lens (hits, loop, hum and bass built) -> ControlTrack
-         -> voice (Formula built) -> WAV
+         -> voice (Formula built) -> WAV                      (takedown render take.wav)
          -> MPE serialiser (not built; milestone 4) -> .mid
 ```
 
-Today the Rust lens finds hits, roles and the loop, but nothing in Rust joins it to a voice: the Formula voice reads a JSON export written in Python from either lens's loop, with the hum bass and the variant's remapping done there. The pipeline milestones replace that.
+`takedown render take.wav` runs the path to the WAV in Rust. The Python export the Formula voice once read remains only to regenerate its parity fixture.
 
 ### Crates
 
@@ -87,8 +87,8 @@ Today the Rust lens finds hits, roles and the loop, but nothing in Rust joins it
 | `evidence` | built: pitch, loudness, brightness, onsets relative to the floor, noise floor |
 | `render` | built: the contract, driver, offline worker, test kit |
 | `lens` | built: hits, roles, tempo, the loop ("Take to loop in Rust"), hum notes, key and bassline ("Hum to bass in Rust") |
-| `drums` | built: the Formula voice, bit-exact against its sketch, and a reader that turns a Python export into its `ControlTrack` (`formula/lens.rs`) |
-| `cli` | built: `takedown analyze`, `takedown render EXPORT.json --voice formula` |
+| `drums` | built: the Formula voice, bit-exact against its sketch; the arrangement of a lens `Loop` for a variant (`formula/arrange.rs`) and the export it shares with the Python parity path, turned into its `ControlTrack` (`formula/lens.rs`) |
+| `cli` | built: `takedown analyze`, `takedown render take.wav` |
 | `midi` | stub: one doc line; the MPE writer and parser are milestone 4 |
 | `app` | removed; returns as a crate at milestone 7 |
 

@@ -29,25 +29,25 @@ takedown analyze take.wav --frames frames.csv --onsets onsets.csv
 
 This writes the per-frame evidence CSV and every onset candidate. Without `--frames`, the frame CSV goes to stdout. The usage line is printed for any unknown option.
 
-Find the loop in a take with the Rust lens (a measuring tool until `takedown render take.wav` exists):
+Render a take:
+
+```bash
+takedown render take.wav [--out loop.wav] [--bars 4|8|16] [--variant as-played|half-time|double-time|fill]
+```
+
+This finds the take's beat, loop, hum and bassline and plays one loop of the Formula voice (bytebeat on the 16th grid), as a mono 32-bit float WAV at the take's rate, made to be looped. The default output is `take-takedown.wav` beside the take. No Python is involved. It needs a beatboxed stretch of 4 s or more with a steady groove; the hum, if there is one, becomes the bass. `double-time` is the variant the founder liked best in the sketches; `half-time` and `fill` have not been heard.
+
+See what the lens found in a take:
 
 ```bash
 cargo run --release -p takedown-lens --example loop -- take.wav [--bars 8] [--json loop.json]
 ```
 
-It prints the hits by role, tempo, swing, the snare and hat split, and the pattern and fill as grids.
-
-Render the Formula voice:
-
-```bash
-takedown render EXPORT.json --voice formula --out X.wav [--cycles N] [--last-cycle] [--no-dc-block]
-```
-
-`EXPORT.json` is written by `research/sketches/formula_export.py` from a loop that `research/sketches/loop.py`, or the Rust lens through `research/sketches/lens_compare.py --pickle`, finds in a take. So the render input still passes through Python until the pipeline milestones land. `crates/drums/tests/fixtures/formula.json` is a parity test fixture, not an export; feeding it to `render` fails. The exact commands are in [research/README.md](research/README.md). Without the founder's take, `loop.py` needs some beatbox take with a steady groove; an AVP improvisation (fetched by `research/fetch_data.py`) is the nearest public stand-in, not yet tried.
+It prints the hits by role, tempo, swing, the snare and hat split, the pattern and fill as grids, and the hum's key, notes and bass plucks.
 
 The Python sketches also render a take to listening pages: the whole take replayed, an eight-bar loop through several palettes, and the take as a 41-bar piece. Open the page's `index.html` and judge by ear.
 
-Not built: a Rust path from a take to sound, the MIDI writer, the window app, the plugin.
+Not built: the MIDI writer, the window app, the plugin.
 
 ## Build and test
 

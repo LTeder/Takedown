@@ -18,7 +18,10 @@ Rust bassline, so the Rust-found loop can be rendered by the Formula voice, or b
 through `loop.py --from-loop`:
 
     uv run python sketches/formula_export.py OUT.pkl --roll 2 --out DIR
-    takedown render DIR/formula-2.json --voice formula --out DIR/rust-loop-2.wav --last-cycle
+    cargo run --release -p takedown-drums --example render_export -- DIR/formula-2.json --out DIR/rust-loop-2.wav --last-cycle
+
+`takedown render TAKE.wav` (with `--variant double-time` for roll 2) renders the same loop with no export: on
+both founder takes the two routes give identical samples.
 """
 
 from __future__ import annotations

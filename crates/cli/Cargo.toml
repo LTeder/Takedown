@@ -1,6 +1,6 @@
 [package]
 name = "takedown-cli"
-description = "Takedown command-line tool: analyze, render, batch"
+description = "Takedown command-line tool: analyze, and render a take to a loop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,6 +16,7 @@ path = "src/main.rs"
 takedown-core.workspace = true
 takedown-evidence.workspace = true
 takedown-drums.workspace = true
+takedown-lens.workspace = true
 hound.workspace = true
 
 [dev-dependencies]

@@ -11,11 +11,13 @@ authors.workspace = true
 [dependencies]
 takedown-core.workspace = true
 takedown-render.workspace = true
+takedown-lens.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
 takedown-render = { workspace = true, features = ["testkit"] }
 serde_json.workspace = true
+hound.workspace = true
 
 [lints]
 workspace = true
