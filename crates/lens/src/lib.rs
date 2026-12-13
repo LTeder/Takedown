@@ -11,8 +11,9 @@
 //!   the eager tonal mask that decides accents.
 //! - [`roles`]: kick by low-band punch, snare against hat by brightness, then
 //!   by what lands on beats 2 and 4 once a bar exists.
-//! - [`tempo`]: beatboxed regions, the pulse train, tempo by autocorrelation,
-//!   dynamic-programming beat tracking and the 16th grid.
+//! - [`tempo`]: beatboxed regions cut where the beat changes, the pulse
+//!   train, tempo by autocorrelation, dynamic-programming beat tracking and
+//!   the 16th grid.
 //! - [`pattern`]: the 2-bar windows, pattern and fill, swing, and the loop's
 //!   hits on its own grid.
 //!
@@ -216,7 +217,8 @@ struct Best {
     region: (usize, usize),
 }
 
-/// Finds the loop: tempo and beats in each beatboxed region, the best 2-bar
+/// Finds the loop: tempo and beats in each beatboxed region, cut where its
+/// hits stop fitting its beat ([`tempo::steady_parts`]), the best 2-bar
 /// window over all of them as the pattern, the best window at least
 /// [`FILL_MIN_BEATS`] beats away in the same region as the fill, snare against
 /// hat by the pattern's backbeat, then the hits placed on the loop's grid.
@@ -226,7 +228,10 @@ pub fn find_loop(take: &TakeHits, x: &[f32], settings: LoopSettings) -> Result<L
         return Err(LoopError::Bars(settings.bars));
     }
     let n = take.frames.len();
-    let regions = tempo::beat_regions(n, &take.hits, &take.tonal);
+    let regions: Vec<(usize, usize)> = tempo::beat_regions(n, &take.hits, &take.tonal)
+        .into_iter()
+        .flat_map(|r| tempo::steady_parts(r, &take.hits, n))
+        .collect();
     if regions.is_empty() {
         return Err(LoopError::NoBeatRegion);
     }

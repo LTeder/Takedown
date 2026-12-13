@@ -216,9 +216,10 @@ def lens(binary: Path, wav: Path, out: Path, bars_list: tuple[int, ...] = (4, 8,
     n = len(fr)
 
     regions = lp.beat_regions(fr, hits, tonal)
+    parts = [q for s, e in regions for q in lp.steady_parts(s, e, hits, n)]
     tracked = []
     best = None
-    for s, e in regions:
+    for s, e in parts:
         rh = [h for h in hits if s <= h["t"] * render.FRAME_HZ < e]
         env = lp.pulse(rh, n)[s:e]
         period = lp.beat_period(env)

@@ -133,6 +133,49 @@ def beat_regions(fr: np.ndarray, hits: list[dict], tonal: np.ndarray) -> list[tu
     return [(s, e) for s, e in render.runs_of(dense & ~pitched) if e - s >= 4 * FRAME_HZ]
 
 
+STEADY_DEV = 0.1  # a steady stretch's hits sit a mean of less than this (in 16ths) off its grid
+LOOSE_DEV = 0.15  # and a stretch that stopped fitting it, more than this; hits at random would sit 0.25 off
+CHANGE_HITS = 8  # a change lasts two beats of 16ths or more; fewer loose hits are a stumble
+
+
+def steady_parts(s: int, e: int, hits: list[dict], n: int) -> list[tuple[int, int]]:
+    """A beat region cut where its hits stop fitting its beat (a tempo change, a roll, an abstract passage).
+
+    The region is tracked as `extract` tracks it, and each hit's distance from the nearest 16th of its grid
+    taken in time order. The change point is where the mean distance before and after differs most (the
+    two-sample statistic |mean after - mean before| * sqrt(k (N - k) / N), at least CHANGE_HITS a side). The
+    region is cut there, halfway between the two hits, when one side is steady (mean under STEADY_DEV), the
+    other loose (over LOOSE_DEV) and the steady side lasts 4 s or more; the loose side stays a region if it
+    lasts 4 s, since it may hold a beat at another tempo. Each part is read again the same way."""
+    rh = [h for h in hits if s <= h["t"] * FRAME_HZ < e]
+    env = pulse(rh, n)[s:e]
+    grid = sixteenths(track_beats(env, beat_period(env)) + s)
+    fs, ds = [], []
+    for h in rh:
+        f = h["t"] * FRAME_HZ
+        if grid[0] - 2 <= f <= grid[-1] + 2:
+            pos = float(np.interp(f, grid, np.arange(len(grid))))
+            fs.append(f)
+            ds.append(abs(pos - round(pos)))
+    m = len(ds)
+    best = None
+    for k in range(CHANGE_HITS, m - CHANGE_HITS + 1):
+        before, after = float(np.mean(ds[:k])), float(np.mean(ds[k:]))
+        stat = abs(after - before) * np.sqrt(k * (m - k) / m)
+        if best is None or stat > best[0]:
+            best = (stat, k, before, after)
+    if best is None:
+        return [(s, e)]
+    _, k, before, after = best
+    c = int(round((fs[k - 1] + fs[k]) / 2))
+    steady, loose = ((s, c), (c, e)) if before < after else ((c, e), (s, c))
+    min_len = 4 * FRAME_HZ
+    if not (min(before, after) < STEADY_DEV and max(before, after) > LOOSE_DEV and steady[1] - steady[0] >= min_len):
+        return [(s, e)]
+    parts = [p for p in ((s, c), (c, e)) if p == steady or p[1] - p[0] >= min_len]
+    return [q for p in parts for q in steady_parts(p[0], p[1], hits, n)]
+
+
 def pulse(hits: list[dict], n: int) -> np.ndarray:
     env = np.zeros(n)
     for h in hits:
@@ -339,7 +382,7 @@ def extract(wav: Path, out: Path, bars: int = 8, binary: Path = precheck.DEFAULT
     render.assign_roles(hits, x, sr)
     n = len(fr)
 
-    regions = beat_regions(fr, hits, tonal)
+    regions = [q for s, e in beat_regions(fr, hits, tonal) for q in steady_parts(s, e, hits, n)]
     if not regions:
         raise SystemExit("no beatboxed stretch found: need 4 s or more with 2 or more hits per second and little pitch")
     best = None

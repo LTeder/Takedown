@@ -77,6 +77,90 @@ pub fn beat_regions(n: usize, hits: &[Hit], tonal: &[bool]) -> Vec<(usize, usize
         .collect()
 }
 
+/// A steady stretch's hits sit a mean of less than this, in 16ths, off its
+/// grid. Steady beatboxing on both founder takes and the synthetic take sits
+/// 0.05 to 0.07 off; hits at random would sit 0.25 off.
+pub const STEADY_DEV: f64 = 0.1;
+/// A stretch whose hits sit a mean of more than this off the grid has stopped
+/// fitting it.
+pub const LOOSE_DEV: f64 = 0.15;
+
+/// A change lasts two beats of 16ths or more: the change point has at least
+/// this many hits on each side, and fewer loose hits are a stumble.
+pub const CHANGE_HITS: usize = 8;
+
+/// A beat region cut where its hits stop fitting its beat: a tempo change, a
+/// roll, an abstract passage. `hits` are the take's, `n` its frame count.
+///
+/// The region is tracked as [`crate::find_loop`] tracks it, and each hit's
+/// distance from the nearest 16th of the grid is taken in time order. The
+/// change point is where the mean distance before and after differs most
+/// (`|after - before| * sqrt(k (m - k) / m)` over `m` hits, at least
+/// [`CHANGE_HITS`] a side). The region is cut there, halfway between the two
+/// hits, when one side is steady (under [`STEADY_DEV`]), the other loose
+/// (over [`LOOSE_DEV`]) and the steady side lasts [`MIN_REGION_FRAMES`]; the
+/// loose side stays a region if it lasts as long, since it may hold a beat at
+/// another tempo. Each part is read again the same way.
+///
+/// Python (`loop.steady_parts`) is the same steps; ties keep the first change
+/// point and rounding is half to even.
+pub fn steady_parts(region: (usize, usize), hits: &[Hit], n: usize) -> Vec<(usize, usize)> {
+    let (s, e) = region;
+    let rh: Vec<Hit> = hits
+        .iter()
+        .filter(|h| {
+            let f = h.t * FRAME_HZ;
+            s as f64 <= f && f < e as f64
+        })
+        .copied()
+        .collect();
+    let env = pulse(&rh, n);
+    let env = &env[s..e];
+    let beats: Vec<f64> = track_beats(env, beat_period(env))
+        .iter()
+        .map(|b| b + s as f64)
+        .collect();
+    let grid = sixteenths(&beats);
+    let (Some(&first), Some(&last)) = (grid.first(), grid.last()) else {
+        return vec![region];
+    };
+    let slots: Vec<f64> = (0..grid.len()).map(|i| i as f64).collect();
+    let (mut fs, mut ds) = (Vec::new(), Vec::new());
+    for h in &rh {
+        let f = h.t * FRAME_HZ;
+        if first - 2.0 <= f && f <= last + 2.0 {
+            let pos = interp(f, &grid, &slots);
+            fs.push(f);
+            ds.push((pos - pos.round_ties_even()).abs());
+        }
+    }
+    let m = ds.len();
+    let mut best: Option<(f64, usize, f64, f64)> = None;
+    for k in CHANGE_HITS..=m.saturating_sub(CHANGE_HITS) {
+        let (before, after) = (mean(&ds[..k]), mean(&ds[k..]));
+        let stat = (after - before).abs() * ((k * (m - k)) as f64 / m as f64).sqrt();
+        if best.is_none_or(|(b, ..)| stat > b) {
+            best = Some((stat, k, before, after));
+        }
+    }
+    let Some((_, k, before, after)) = best else {
+        return vec![region];
+    };
+    let c = f64::midpoint(fs[k - 1], fs[k]).round_ties_even() as usize;
+    let steady = if before < after { (s, c) } else { (c, e) };
+    let fits = before.min(after) < STEADY_DEV
+        && before.max(after) > LOOSE_DEV
+        && steady.1 - steady.0 >= MIN_REGION_FRAMES;
+    if !fits {
+        return vec![region];
+    }
+    [(s, c), (c, e)]
+        .into_iter()
+        .filter(|&p| p == steady || p.1 - p.0 >= MIN_REGION_FRAMES)
+        .flat_map(|p| steady_parts(p, hits, n))
+        .collect()
+}
+
 /// `[0, c0, c0 + c1, ...]`, one longer than the input.
 fn prefix_sums(counts: impl Iterator<Item = usize>) -> Vec<usize> {
     let mut sums = vec![0];
@@ -422,6 +506,64 @@ mod tests {
     fn silence_gives_the_default_period() {
         close(beat_period(&[0.0; 500]), 171.428_571_428_571_42);
         assert_eq!(beat_period(&[]), 120.0);
+    }
+
+    /// 16ths at 88 BPM from 1 s, accented on the beat with a little jitter,
+    /// then a roll about 115 ms apart (`ref_split.py` in the sketches'
+    /// terms: the same hits, the same expressions).
+    fn steady_then_roll(steady: u32, roll: u32) -> (Vec<Hit>, (usize, usize), usize) {
+        let six = 60.0 / 88.0 / 4.0;
+        let mut hits: Vec<Hit> = (0..steady)
+            .map(|k| {
+                let t = 1.0 + f64::from(k) * six + (f64::from((k * 7) % 5) - 2.0) * 0.004;
+                let accent = if k % 4 == 0 { 0.9 } else { 0.4 };
+                hit(t, accent + 0.05 * f64::from((k * 3) % 5))
+            })
+            .collect();
+        let mut t = hits.last().map_or(0.0, |h| h.t);
+        for k in 0..roll {
+            t += 0.115 + (f64::from((k * 11) % 7) - 3.0) * 0.012;
+            hits.push(hit(t, 0.4 + 0.1 * f64::from(k % 4)));
+        }
+        let s = (hits[0].t * FRAME_HZ) as usize - 10;
+        let e = (hits.last().map_or(0.0, |h| h.t) * FRAME_HZ) as usize + 10;
+        (hits, (s, e), e + 100)
+    }
+
+    #[test]
+    fn a_region_ends_where_a_roll_starts() {
+        let (hits, region, n) = steady_then_roll(60, 50);
+        assert_eq!((region, n), ((188, 3364), 3464));
+        assert_eq!(steady_parts(region, &hits, n), [(188, 2194), (2194, 3364)]);
+    }
+
+    /// Four hits well off the 16ths, then 56 steady ones (`ref_stumble.py`).
+    #[test]
+    fn a_stumble_does_not_cut_a_region() {
+        let six = 60.0 / 88.0 / 4.0;
+        let offs = [0.45, -0.3, 0.35, -0.4];
+        let mut hits: Vec<Hit> = (0..4)
+            .map(|k| hit(1.0 + f64::from(k) * six + offs[k as usize] * six, 0.6))
+            .collect();
+        hits.extend((4..60).map(|k| {
+            let t = 1.0 + f64::from(k) * six + (f64::from((k * 7) % 5) - 2.0) * 0.004;
+            let accent = if k % 4 == 0 { 0.9 } else { 0.4 };
+            hit(t, accent + 0.05 * f64::from((k * 3) % 5))
+        }));
+        // With 4 hits a side allowed, the sketch cuts at frame 313.
+        assert_eq!(steady_parts((205, 2222), &hits, 2322), [(205, 2222)]);
+    }
+
+    #[test]
+    fn a_steady_region_stays_whole() {
+        let (hits, region, n) = steady_then_roll(90, 0);
+        assert_eq!(steady_parts(region, &hits, n), [(188, 3244)]);
+    }
+
+    #[test]
+    fn a_region_whose_steady_part_is_short_stays_whole() {
+        let (hits, region, n) = steady_then_roll(20, 50);
+        assert_eq!(steady_parts(region, &hits, n), [(188, 2001)]);
     }
 
     #[test]

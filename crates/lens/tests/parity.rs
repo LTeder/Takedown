@@ -253,6 +253,18 @@ fn beats_match_the_sketch() {
     let regions = tempo::beat_regions(n, &take.hits, &take.tonal);
     let want: Vec<(usize, usize)> = fx.regions.iter().map(|r| (r[0], r[1])).collect();
     assert_eq!(regions, want);
+    // The sketch tracks each region's steady parts; the synthetic take's
+    // regions hold one tempo each, so the parts are the regions.
+    let parts: Vec<(usize, usize)> = regions
+        .iter()
+        .flat_map(|&r| tempo::steady_parts(r, &take.hits, n))
+        .collect();
+    let tracked: Vec<(usize, usize)> = fx
+        .tracked
+        .iter()
+        .map(|t| (t.region[0], t.region[1]))
+        .collect();
+    assert_eq!(parts, tracked);
     for t in &fx.tracked {
         let (s, e) = (t.region[0], t.region[1]);
         let rh: Vec<_> = take
