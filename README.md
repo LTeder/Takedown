@@ -12,11 +12,11 @@ Two facts to know first:
 ```
 take (WAV)
   -> evidence     built      crates/evidence   pitch, voicing, loudness, brightness, onsets per 5 ms frame
-  -> lens         in part    crates/lens       hits, roles, tempo, the loop; hum and bass come next (docs/PLAN.md)
+  -> lens         built      crates/lens       hits, roles, tempo, the loop, the hum's key and a bassline
   -> ControlTrack built      crates/core       the one object both outputs come from
   -> voice        Formula    crates/drums      designed sound; Formula is the first Rust voice
-  -> WAV          built      (from a Python export today)
-  -> MPE .mid     not built  crates/midi       stub
+  -> WAV          built      takedown render take.wav
+  -> MPE .mid     built      crates/midi       beside the WAV, from the same track
 ```
 
 ## What runs today
@@ -35,7 +35,7 @@ Render a take:
 takedown render take.wav [--out loop.wav] [--bars 4|8|16] [--variant as-played|half-time|double-time|fill]
 ```
 
-This finds the take's beat, loop, hum and bassline and plays one loop of the Formula voice (bytebeat on the 16th grid), as a mono 32-bit float WAV at the take's rate, made to be looped. The default output is `take-takedown.wav` beside the take. No Python is involved. It needs a beatboxed stretch of 4 s or more with a steady groove; the hum, if there is one, becomes the bass. `double-time` is the variant the founder liked best in the sketches; `half-time` and `fill` have not been heard.
+This finds the take's beat, loop, hum and bassline and plays one loop of the Formula voice (bytebeat on the 16th grid), as a mono 32-bit float WAV at the take's rate, made to be looped, and the same loop as MPE MIDI beside it (`take-takedown.mid`: drum hits on GM keys 36, 38 and 42 with velocity and CC74 brightness, the bass as MPE notes, at the loop's tempo), so a drum rack or a synth can play the performance instead. The default output is `take-takedown.wav` beside the take. No Python is involved. It needs a beatboxed stretch of 4 s or more with a steady groove; the hum, if there is one, becomes the bass. `double-time` is the variant the founder liked best in the sketches; `half-time` and `fill` have not been heard.
 
 See what the lens found in a take:
 
@@ -47,7 +47,7 @@ It prints the hits by role, tempo, swing, the snare and hat split, the pattern a
 
 The Python sketches also render a take to listening pages: the whole take replayed, an eight-bar loop through several palettes, and the take as a 41-bar piece. Open the page's `index.html` and judge by ear.
 
-Not built: the MIDI writer, the window app, the plugin.
+Not built: the window app, the plugin.
 
 ## Build and test
 
@@ -86,8 +86,9 @@ Crates in `crates/`:
 | `core` | Canonical types: time, ids, takes, evidence, control tracks, projects, the seed tree. |
 | `evidence` | Parameter-free analysis on the 200 Hz control grid. |
 | `render` | The render contract: backend hooks, the driver, offline render. |
+| `lens` | From a take's evidence to hits, roles, tempo, the loop, the hum's key and a bassline. |
 | `drums` | Drum and texture voices behind the render contract. Formula is the first, bit-exact against its Python sketch. |
-| `midi` | MPE writer and parser. A stub with one doc line. |
+| `midi` | MPE `.mid` writer and reader for a control track. |
 | `cli` | The `takedown` command: `analyze` and `render`. |
 
 `research/` holds the Python evaluation harness (scoring against public datasets), the sound sketches and the listening tools; output goes to `research/out/`, which is gitignored. Python never runs inside Takedown.

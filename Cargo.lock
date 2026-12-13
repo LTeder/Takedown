@@ -479,11 +479,11 @@ name = "takedown-cli"
 version = "0.1.0"
 dependencies = [
  "hound",
- "serde_json",
  "takedown-core",
  "takedown-drums",
  "takedown-evidence",
  "takedown-lens",
+ "takedown-midi",
 ]
 
 [[package]]
@@ -505,6 +505,7 @@ dependencies = [
  "serde_json",
  "takedown-core",
  "takedown-lens",
+ "takedown-midi",
  "takedown-render",
 ]
 
@@ -531,6 +532,10 @@ dependencies = [
 [[package]]
 name = "takedown-midi"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "takedown-core",
+]
 
 [[package]]
 name = "takedown-render"

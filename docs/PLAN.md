@@ -74,10 +74,10 @@ Voice, Palette a backend plus its mangle chain and body preset                  
 ```
 take.wav -> evidence (built) -> lens (hits, loop, hum and bass built) -> ControlTrack
          -> voice (Formula built) -> WAV                      (takedown render take.wav)
-         -> MPE serialiser (not built; milestone 4) -> .mid
+         -> MPE serialiser (midi built)  -> .mid                       (beside the WAV)
 ```
 
-`takedown render take.wav` runs the path to the WAV in Rust. The Python export the Formula voice once read remains only to regenerate its parity fixture.
+`takedown render take.wav` runs the whole path in Rust and writes the WAV and the `.mid`. The Python export the Formula voice once read remains only to regenerate its parity fixture.
 
 ### Crates
 
@@ -89,7 +89,7 @@ take.wav -> evidence (built) -> lens (hits, loop, hum and bass built) -> Control
 | `lens` | built: hits, roles, tempo, the loop ("Take to loop in Rust"), hum notes, key and bassline ("Hum to bass in Rust") |
 | `drums` | built: the Formula voice, bit-exact against its sketch; the arrangement of a lens `Loop` for a variant (`formula/arrange.rs`) and the export it shares with the Python parity path, turned into its `ControlTrack` (`formula/lens.rs`) |
 | `cli` | built: `takedown analyze`, `takedown render take.wav` |
-| `midi` | stub: one doc line; the MPE writer and parser are milestone 4 |
+| `midi` | built: the SMF writer and reader and `quantise`, for any `ControlTrack` |
 | `app` | removed; returns as a crate at milestone 7 |
 
 The general Rust lens (milestones 1 and 2) is the `lens` crate beside `drums`; with "One command" it replaces Formula's export reader as the track's source. Roles live lens-side, not in `drums`. Later crates: `notes` (segmenter, key, groove), `infer` (tract, only if a model earns its place), `plugin` (nice-plug, thin), `ui` (widgets shared by app and plugin, depending on `egui` only), `py` (PyO3, if Python needs in-process calls).

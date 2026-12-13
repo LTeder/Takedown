@@ -74,7 +74,7 @@ CentroidHz, BrightnessHarm, TiltDbOct and CppDb may be NaN (spectral shape of si
 A hit at full mouth amount with no breath plays only the take's slice, which no seed touches, so a reroll is rightly inaudible. The audibility checks (region and mangle rerolls) cover only hits with mouth under 127 or breath above 0. The shrunk proptest case stays in the regressions file.
 
 ### A voice reads only what MIDI carries (2026-12-12)
-So that audio and `.mid` round-trip, Formula reads from a hit only its time, role, velocity and brightness (note on the role's key, velocity, CC74), and from a bass pluck only its gate time and the pitch at gate on (a phrase-lane note whose key is the span's lower median; the lens holds pitch flat per span, so no bend is needed). It reads nothing from breath, mouth, `amp_db`, vowel curves or hit length (length only keeps the voice active). A `.mid` written from the track and read back renders the same audio.
+So that audio and `.mid` round-trip, Formula reads from a hit only its time, role, velocity and brightness (note on the role's key, velocity, CC74), and from a bass pluck only its gate time and the pitch at gate on (a phrase-lane note whose key is the span's lower median; the lens holds pitch flat per span, so no bend is needed). It reads nothing from breath, mouth, `amp_db`, vowel curves or hit length (length only keeps the voice active). A `.mid` written from the track and read back renders exactly as the track quantised to the file's ticks (`crates/drums/tests/midi.rs`, on the four fixture arrangements). That differs from the track's own render only within half a tick of each moved event, because the voice hears a hit from the sample it fires on: on the fixture's 150 BPM grid, two of the four arrangements differ (a hit moves up to 10 samples). On both founder takes no hit moves more than a sample and the read-back loop renders the same samples as the track.
 
 ### Tempo, swing and the variant are static voice parameters (2026-12-12)
 Ticks per second, seconds per 16th, swing, loop slots, the loop's start sample and the variant's machine settings are voice parameters, not track data. The `.mid` carries tempo in its tempo map but has no slot for swing or the variant, so a `.mid` alone re-renders this voice only together with the project or export that holds them. Moving them into the track is contract-batch work.
@@ -94,6 +94,21 @@ The command analyses the take, finds its loop and bassline in the lens, arranges
 ### A Formula variant is a fixed relationship and machine setting (2026-12-12)
 The sketch's roll 2 draws one of three variants and jitters its settings from a numpy generator Rust cannot reproduce, so the Rust variants are fixed. As-played is the sketch's roll 1 (`BASE`). Double-time is exactly the roll-2 setting the founder heard and liked (kick 1, ratios 5:3 and 8:5, mods 3 and 7, kick depth 13, hat bits 6 and 1, bass operator 2 at 4,500 counts, stutter 341, hold 2, 2 bits shed, tightness 0.55). Half-time and fill take the first option of each of the sketch's picks and the middle of each integer range (half-time: reset 100 from the first half; fill: segment 430); neither has been heard. Velocity and brightness go to 7 bits before the variant's "louder wins" comparison, as in the sketch, and rounding is half to even. The remap equals the sketch's on the four cases of the drums fixture, whose input loop and `rel`/`off` the fixture now records. Dice over variants belong to the app.
 
+## MPE MIDI
+
+### The `.mid` is the voice's track for one loop (2026-12-12)
+`takedown render` writes `OUT.mid` beside `OUT.wav` from `formula::loop_track`: a one-cycle build of the same export, which places every event at the sample the written loop plays it, cut at the loop's end so the file is one loop long (a hit or gate that would ring into the next repeat stops at the end, and the next loop's first pluck, which slot rounding can put a sample before the end, is left out). The binding is `formula::midi_binding`: the default MPE profile (phrase lane on channels 2 to 4, hits on 5 to 16, bend range ±48, CC74 brightness) with GM drum keys kick 36, snare 38, hat 42 and percussion 56 as the fallback (the lens's role is `hat`, which `RoleMap::gm_default` lacks), 960 PPQ refined by `exportable_for`, at the loop's tempo. The file holds the hits and plucks the WAV plays, each within half a tick, and reads back to the track `quantise` makes.
+
+### `takedown-midi` resolves what the spec left open (2026-12-12)
+- `quantise` is the free function `takedown_midi::quantise`; `ControlTrack::quantise` stays unimplemented in frozen core.
+- The track's length and tick origin ride in one sequencer-specific meta event on the conductor track (0x7D, "TKDN", version 1, two big-endian u64). A file without it (a foreign file) ends where its last event ends and starts at tick 0.
+- `decode` parses, builds a raw track (expression looked up by tick; among writes at one tick the largest wins; notes paired first in, first out per channel and key) and quantises it under the file's binding, so an import is canonical by construction.
+- The quantised track's roles are the roles its hits use, sorted: a file cannot say a role exists without a hit, so a voice finds its roles by name (`Built::with_track`).
+- Polyphony choke: when a hit starts with every hit channel busy (a note's end tick counts as busy), the busy hit that ends soonest is cut to a tick before the new one, or dropped if that leaves under a tick; the new hit always plays. A hit that cannot fit before the track's end is dropped. Both count in `choked_hits`.
+- A boundary that would land after the track's end moves to the last tick inside it. The pitch lattice's key is the lower-median key of the original pitch over the snapped span's frames, and the snap keeps the rounded semitone, so `quantise` is idempotent. Before the first span (and with no spans) frames hold the rest values; a span under 5 ms takes no part in the fill.
+- Hits are ordered for channel assignment by what the file carries (time, key, velocity, brightness, breath, mouth, length), never by anchor, so a re-export assigns the same channels.
+- On import the bend range is the file's first RPN 0 on a member channel, else on the manager channel, else ±48 with an MCM and ±2 without; a hint supplies lanes, CCs and the role map, not the time map. `quantise` and `encode` refuse a binding that is not already exportable at the track's rate (a tick over 5 ms or not over a sample) and rates under 1.2 kHz; `decode` refuses a length over an hour (a day of curves, from a hundred-byte file, would hold close to a gigabyte).
+
 ## Persistence
 
 ### All JSON goes through `core::project::json` (2026-10-21)
@@ -105,7 +120,7 @@ An exhaustive check of all 2^32 `f32` bit patterns found two (about +/-7.038531e
 ### MIDI bindings are validated (2026-10-21)
 `MpeProfile::validate` requires role keys at most 127 and injective with the fallback mapped; both lanes ordered inside member channels 1..=15 and disjoint, the phrase lane at least 3 wide; the four expression CCs distinct and not data entry, increment, decrement, the NRPN/RPN selectors (6, 38, 96 to 101) or channel mode messages (120 to 127); bend range 1..=127.
 
-### Persistence tie-breaks (2026-10-21)
+## Persistence tie-breaks (2026-10-21)
 - Evidence onsets are sorted non-decreasing with `at < take_frames`, and Evidence equality is bitwise.
 - `Interpretation::validate` cannot see evidence headers or imported tracks, so `check_evidence` and `check_track` do those checks.
 - Render keys treat the backend list as a set: order is irrelevant and a duplicate is an error.

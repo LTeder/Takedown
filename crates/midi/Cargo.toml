@@ -1,6 +1,6 @@
 [package]
 name = "takedown-midi"
-description = "Takedown: MPE .mid writer and parser for a ControlTrack (not built yet)"
+description = "Takedown: MPE .mid writer and reader for a ControlTrack"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,10 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+takedown-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

@@ -5,13 +5,18 @@
 //! through the render contract's driver.
 //!
 //! The output is one loop, mono 32-bit float at the take's rate, made to be
-//! looped. The voice's tables are circular (a hit near the end of the loop
+//! looped, and beside it the same loop as an MPE `.mid` (`takedown-midi`):
+//! hits on GM drum keys with velocity and CC74 brightness, bass plucks as
+//! MPE notes, at the loop's tempo. The `.mid` is the voice's track for one
+//! loop on the file's ticks, so it reads back to what the voice plays within
+//! half a tick. The voice's tables are circular (a hit near the end of the loop
 //! rings into its start), so two loops are rendered and the second is
 //! written: the loop the sketch renders, which one priming loop settles
 //! (more change nothing).
 
 use std::path::{Path, PathBuf};
 
+use takedown_core::canonical::QuantiseReport;
 use takedown_drums::formula::{self, BassIn, Variant};
 use takedown_evidence::analyze;
 use takedown_lens::{LoopSettings, Role, bassline, find_loop, take_hits};
@@ -47,9 +52,19 @@ pub fn default_out(input: &Path) -> PathBuf {
 
 pub fn run(a: &Args) -> Result<(), String> {
     let out = a.out.clone().unwrap_or_else(|| default_out(&a.input));
-    if same_file(&out, &a.input) {
+    let mid = out.with_extension("mid");
+    if same_file(&out, &a.input) || same_file(&mid, &a.input) {
         return Err(format!(
             "{}: the output would overwrite the take",
+            out.display()
+        ));
+    }
+    if out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mid"))
+    {
+        return Err(format!(
+            "{}: the .mid is written beside the WAV; give --out a .wav name",
             out.display()
         ));
     }
@@ -75,7 +90,13 @@ pub fn run(a: &Args) -> Result<(), String> {
     let from = built.origin() as usize;
     let one = &y[from..from + ex.loop_samples as usize];
 
+    // Both files are made before either is written, so a failure leaves neither.
+    let binding = formula::midi_binding(&ex).map_err(|e| e.to_string())?;
+    let track = formula::loop_track(&ex).map_err(|e| e.to_string())?;
+    let file =
+        takedown_midi::encode(&track, &binding).map_err(|e| format!("{}: {e}", mid.display()))?;
     write_wav(&out, one, take.sample_rate)?;
+    std::fs::write(&mid, &file.bytes).map_err(|e| format!("{}: {e}", mid.display()))?;
 
     let count = |r: Role| hits.hits.iter().filter(|h| h.role == r).count();
     eprintln!(
@@ -110,6 +131,23 @@ pub fn run(a: &Args) -> Result<(), String> {
         ex.plucks.len(),
         one.len() as f64 / f64::from(take.sample_rate),
         take.sample_rate
+    );
+    let r = file.report;
+    eprintln!(
+        "{}: {} hits on GM drum keys, {} bass notes as MPE notes, {} PPQ at {:.2} BPM{}",
+        mid.display(),
+        track.hits().len(),
+        track.spans().len(),
+        binding.time.ppq(),
+        ex.bpm,
+        if r == QuantiseReport::default() {
+            String::new()
+        } else {
+            format!(
+                "; quantising choked {} hits, dropped {} notes, clamped {} frames, remapped {} roles",
+                r.choked_hits, r.dropped_spans, r.clamped_frames, r.remapped_roles
+            )
+        }
     );
     Ok(())
 }

@@ -42,3 +42,4 @@ jobs:
           cargo run --profile test -p takedown-cli --example synthetic_take -- target/smoke/take.wav
           cargo run --profile test -p takedown-cli -- render target/smoke/take.wav --out target/smoke/loop.wav
           test -s target/smoke/loop.wav
+          test -s target/smoke/loop.mid

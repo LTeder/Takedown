@@ -45,7 +45,8 @@ use takedown_render::contract::{
 pub use arrange::{BassIn, Rel, Variant, arrange, loop_slots, q7, remap};
 pub use grid::{Grid, STEP};
 pub use lens::{
-    Built, Export, ExportHit, ExportPluck, FORMAT, LensError, SCHEMA_VERSION, build, read_export,
+    Built, Export, ExportHit, ExportPluck, FORMAT, LensError, MIDI_KEYS, MIDI_PPQ, SCHEMA_VERSION,
+    build, loop_track, midi_binding, read_export,
 };
 use terms::{HitState, NO_NOTE, Pluck, State};
 

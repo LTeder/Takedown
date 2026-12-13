@@ -11,7 +11,8 @@
 //! against the literature with mir_eval; it is an output format, not a store.
 //!
 //! `render` turns a take into one loop of the Formula voice (see `render.rs`),
-//! written to `OUT.wav`, by default `TAKE-takedown.wav` beside the take.
+//! written to `OUT.wav`, by default `TAKE-takedown.wav` beside the take, and
+//! the same loop as MPE MIDI in `OUT.mid` beside it.
 
 mod analyze;
 mod render;

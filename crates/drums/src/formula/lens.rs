@@ -23,12 +23,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use serde::Deserialize;
+use takedown_core::canonical::{MidiBinding, MpeProfile, RoleMap};
 use takedown_core::control::{
     ControlTrack, Curves, GateSpan, HitEvent, Link, TrackError, TrackParts, U7, Velocity,
 };
 use takedown_core::hit::RoleName;
 use takedown_core::ids::TakeId;
 use takedown_core::migrate::{self, DocumentError};
+use takedown_core::musical::{TempoMap, TimeMap};
 use takedown_core::seed::{Seed, SeedTree};
 use takedown_core::time::{SampleRate, TimelinePos, TimelineSpan, frame_start, frames_covering};
 use takedown_render::contract::{
@@ -99,6 +101,8 @@ pub enum LensError {
     Role(String),
     Pitch(i64),
     Track(TrackError),
+    /// No exportable MIDI tempo map for this tempo.
+    Tempo(f64),
 }
 
 impl fmt::Display for LensError {
@@ -113,6 +117,7 @@ impl fmt::Display for LensError {
             Self::Role(r) => write!(f, "unknown role {r:?} (kick, snare or hat)"),
             Self::Pitch(m) => write!(f, "MIDI note {m} outside the pitch curve's range"),
             Self::Track(e) => write!(f, "{e}"),
+            Self::Tempo(bpm) => write!(f, "{bpm} BPM has no exportable MIDI tempo map"),
         }
     }
 }
@@ -160,6 +165,36 @@ impl Built {
         self.voice.grid().origin()
     }
 
+    /// The same voice and loop playing another track, such as the loop read
+    /// back from its `.mid` ([`loop_track`]): the voice finds its roles in
+    /// that track by name, since a file keeps only the roles its hits use.
+    #[must_use]
+    pub fn with_track(&self, track: ControlTrack) -> Built {
+        let at = |name: &str| {
+            track
+                .roles()
+                .iter()
+                .position(|r| r.as_str() == name)
+                .and_then(|i| u8::try_from(i).ok())
+        };
+        let mut voice = self.voice.clone();
+        voice.roles = Roles {
+            hat: at("hat"),
+            kick: at("kick"),
+            snare: at("snare"),
+        };
+        let route = VoiceRoute {
+            phrase: true,
+            roles: track.roles().iter().cloned().collect(),
+        };
+        Built {
+            track: Arc::new(track),
+            voice,
+            route,
+            rate: self.rate,
+        }
+    }
+
     /// Binds the track to the voice at the track's rate. Allocates.
     pub fn bind(&self) -> BoundTrack {
         let mut v = self.voice.clone();
@@ -188,6 +223,75 @@ impl Built {
         d.process(&mut v, &bound, &mut out);
         out
     }
+}
+
+/// The MIDI keys of the voice's roles: GM kick 36, snare 38 and closed hat
+/// 42, and GM percussion 56 for a role the map lacks.
+pub const MIDI_KEYS: [(&str, u8); 4] = [("hat", 42), ("kick", 36), ("perc", 56), ("snare", 38)];
+/// Ticks per quarter note in the `.mid` (refined if a tick would not be
+/// exportable at the loop's rate).
+pub const MIDI_PPQ: u16 = 960;
+
+/// How the voice's track is written as MPE MIDI (`takedown-midi`): the
+/// default MPE profile (phrase lane on channels 2 to 4, hits on 5 to 16,
+/// bend range 48, CC74 brightness) with GM drum keys for the roles
+/// ([`MIDI_KEYS`]), at the loop's tempo.
+pub fn midi_binding(ex: &Export) -> Result<MidiBinding, LensError> {
+    let rate = SampleRate::new(ex.sr).ok_or(LensError::Rate(ex.sr))?;
+    let role = |r: &str| RoleName::new(r).map_err(|_| LensError::Role(r.to_owned()));
+    let keys = MIDI_KEYS
+        .iter()
+        .map(|&(r, k)| Ok((role(r)?, k)))
+        .collect::<Result<_, LensError>>()?;
+    let profile = MpeProfile {
+        roles: RoleMap {
+            keys,
+            fallback: role("perc")?,
+        },
+        ..MpeProfile::default()
+    };
+    let tempo = TempoMap::from_bpm(ex.bpm).map_err(|_| LensError::Tempo(ex.bpm))?;
+    let time = TimeMap::new(MIDI_PPQ, tempo, 0)
+        .ok()
+        .and_then(|t| t.exportable_for(rate))
+        .ok_or(LensError::Tempo(ex.bpm))?;
+    Ok(MidiBinding { profile, time })
+}
+
+/// The loop as one track, for its `.mid`: the events of one loop at the
+/// samples where the rendered loop plays them (a one-cycle build places
+/// them exactly as the last cycle of a longer one), and nothing past the
+/// loop's end, so the file is one loop long. A hit or gate that would ring
+/// into the next repeat stops at the end. The next loop's first pluck can
+/// land a sample before the end (slot times are rounded down); the voice
+/// hears it only from its own slot, and the file leaves it out.
+pub fn loop_track(ex: &Export) -> Result<ControlTrack, LensError> {
+    let built = build(ex, 1, true)?;
+    let grid = built.voice.grid();
+    let len = ex.loop_samples;
+    let mut parts = (*built.track).clone().into_parts();
+    parts.len = len;
+    for h in &mut parts.hits {
+        h.dur = h.dur.min(len.saturating_sub(h.at.0)).max(1);
+    }
+    parts
+        .spans
+        .retain(|s| s.on.0 < len && grid.slot_of(s.on.0) < grid.slots());
+    for s in &mut parts.spans {
+        s.off = TimelinePos(s.off.0.min(len));
+    }
+    let frames = frames_covering(len, built.rate) as usize;
+    for c in [
+        &mut parts.curves.pitch_st,
+        &mut parts.curves.amp_db,
+        &mut parts.curves.bright,
+        &mut parts.curves.breath,
+        &mut parts.curves.vowel_x,
+        &mut parts.curves.vowel_y,
+    ] {
+        c.truncate(frames);
+    }
+    ControlTrack::new(parts).map_err(LensError::Track)
 }
 
 /// The formula voice reads no take audio.

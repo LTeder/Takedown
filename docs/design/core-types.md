@@ -7,7 +7,7 @@ Spec of the core types and the render contract. Core and the render contract are
 ## 1. Status
 
 - Sections 2.1 to 2.15 and 3.1 to 3.6 describe built code in `crates/core` and `crates/render`.
-- Section 2.16 and 3.7 describe the midi crate, which is not built (`crates/midi` holds one doc comment).
+- Section 2.16 and 3.7 describe the midi crate (`crates/midi`), built for the pipeline; where it narrows the spec, those sections say so.
 - The design came from a three-way panel whose calls are recorded in docs/DECISIONS.md (the "Core types" entries).
 - A voice's lens lives with the voice, not in `takedown-render`: the Formula lens is `crates/drums/src/formula/lens.rs`. `takedown-render` holds only `contract`.
 
@@ -24,7 +24,7 @@ Spec of the core types and the render contract. Core and the render contract are
 | `takedown-core::{control, views, musical, canonical}` | ControlTrack, NoteView and HitView, TimeMap, the MPE lattice and `quantise` |
 | `takedown-core::{edit, lens, interp, layer, project, migrate}` | edits and their application, LensSettings, Interpretation, Layer and render keys, Project, migrations |
 | `takedown-render::contract` | `RenderBackend`, `BoundTrack`, segment plan, driver, `render_offline`, `testkit` (cargo feature) |
-| `takedown-midi` | SMF bytes and the MPE codec (`encode`, `decode`); depends on core only. Not yet implemented: the crate holds a doc comment only |
+| `takedown-midi` | SMF bytes and the MPE codec (`quantise`, `encode`, `decode`); depends on core only |
 
 `render::contract` imports nothing from the rest of `render`. It can therefore become its own crate when `infer` or `plugin` needs the trait without Plaits.
 
@@ -536,8 +536,9 @@ pub struct MpeProfile {                // MPE_PROFILE_VERSION = 1; MIN_PHRASE_CH
 /// How an interpretation serialises to MIDI. It affects export only and stays outside InterpKey.
 pub struct MidiBinding { pub profile: MpeProfile, pub time: TimeMap }
 pub struct QuantiseReport { pub choked_hits: u32, pub dropped_spans: u32, pub clamped_frames: u32, pub remapped_roles: u32 }
+// Built as the free function `takedown_midi::quantise(&ControlTrack, &MidiBinding)`
+// (core is frozen; the method below stays unimplemented in core):
 impl ControlTrack {
-    /// Not yet implemented (arrives with the midi step).
     /// The one named lossy step: exactly what an MPE file under `b` can carry.
     pub fn quantise(&self, b: &MidiBinding) -> Result<(ControlTrack, QuantiseReport), QuantiseError>;
 }
@@ -979,9 +980,9 @@ Zero-length events at p are emitted only by the call whose block contains p. The
 
 The render CI check, `tail_overrun < 1e-3` for every backend at its palette ranges' extremes, is not yet implemented: the toy is the only backend.
 
-### 2.16 What `takedown-midi` must do (not built)
+### 2.16 What `takedown-midi` does
 
-Not yet implemented: `takedown-midi` holds a doc comment only. Everything below is the specification.
+Built, with the narrowings listed at the end of this section; the choices the spec left open are in `docs/DECISIONS.md` ("MPE MIDI").
 
 - `encode(track, &MidiBinding) -> Smf` quantises internally and writes the result. The rules below each survive a real DAW edit:
   - MCM and RPN 0 go out at tick 0.
@@ -995,7 +996,8 @@ Not yet implemented: `takedown-midi` holds a doc comment only. Everything below 
   - The phrase lane resolves monophonically by last-note priority.
   - A file without MCM is plain MIDI, with bend range ±2.
   - Coarse files are read under their own map and canonicalised under `exportable_for`.
-- SMF bytes are hand-written or come from a vetted crate, decided when midi is built and recorded in LICENSES.md.
+- SMF bytes are hand-written (LICENSES.md): format 1, a conductor track (tempo map, 4/4, and a sequencer-specific meta event with the track length and tick origin) and one performance track.
+- Narrowings as built: `encode` returns `Encoded { bytes, report }` and `decode` takes bytes and a rate; `decode` is parse, raw track, then `quantise`, so an import is canonical by construction; anchors equal `at`, `take` is `None`, and `reattach_anchors` is not built; the bend range comes from the file (its first RPN 0, else ±48 with an MCM, else ±2); the time map is the file's, refined by `exportable_for`; `quantise` refuses a binding that is not already exportable and a rate under 1.2 kHz.
 
 ---
 
@@ -1125,7 +1127,9 @@ Before merging the contract, mutation-check the suite. Each of these deliberate 
 - the driver skips a reset;
 - trigger noise is indexed by absolute sample.
 
-### 3.7 midi: round trip (not built; to be written with the midi crate)
+### 3.7 midi: round trip
+
+Built: `decode_of_encode_is_quantise` (without the `reattach_anchors` step), `encode_is_a_fixed_point` and `quantise_is_idempotent` in `crates/midi/tests/roundtrip.rs`, and `imported_midi_renders_identically` for the Formula voice in `crates/drums/tests/midi.rs`. The other rows wait for what they need: an arbitrary-file generator, `reattach_anchors`, edits.
 
 | Test | Generator | Proves |
 |---|---|---|

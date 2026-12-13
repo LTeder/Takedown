@@ -114,6 +114,39 @@ fn a_synthetic_take_renders_one_loop_at_its_tempo() {
     for (b, bar) in y.chunks(y.len() / 8).take(8).enumerate() {
         assert!(bar.iter().any(|v| v.abs() > 0.05), "bar {b} is silent");
     }
+
+    // The same loop as MPE MIDI beside it: as many hits and bass notes as
+    // the voice played, at the loop's tempo, one loop long.
+    let mid = out.with_extension("mid");
+    let bytes = std::fs::read(&mid).unwrap();
+    let rate = takedown_core::time::SampleRate::new(common::SR).unwrap();
+    let read = takedown_midi::decode(&bytes, rate, None).unwrap();
+    let voice = line(&stderr, out.to_str().unwrap());
+    let hits = number_before(voice, "hits");
+    let plucks = number_before(voice, "plucks");
+    assert_eq!(read.track.hits().len() as f64, hits, "{voice}");
+    assert_eq!(read.track.spans().len() as f64, plucks, "{voice}");
+    let roles: Vec<&str> = read
+        .track
+        .roles()
+        .iter()
+        .map(takedown_core::hit::RoleName::as_str)
+        .collect();
+    assert_eq!(
+        roles,
+        ["hat_closed", "kick", "snare"],
+        "GM keys 42, 36 and 38"
+    );
+    let us = read.binding.time.tempo().segments()[0].us_per_quarter;
+    assert!(
+        (60e6 / f64::from(us) - bpm).abs() < 0.01,
+        "{us} us per quarter"
+    );
+    assert_eq!(
+        read.track.len(),
+        y.len() as u64,
+        "the file is one loop long"
+    );
 }
 
 #[test]
@@ -150,6 +183,13 @@ fn bad_options_and_overwriting_the_take_are_refused() {
     let take = scratch("refused.wav");
     write_take(&take);
     let t = take.to_str().unwrap();
+    // A take named .mid would be overwritten by the .mid of a WAV beside it.
+    let named_mid = scratch("refused-take.mid");
+    write_take(&named_mid);
+    let beside = scratch("refused-take.wav");
+    let (lower, upper) = (scratch("refused-loop.mid"), scratch("refused-loop.MID"));
+    let (m, b) = (named_mid.to_str().unwrap(), beside.to_str().unwrap());
+    let (lower_s, upper_s) = (lower.to_str().unwrap(), upper.to_str().unwrap());
     for args in [
         &["render"][..],
         &["render", t, "--bars", "6"][..],
@@ -158,12 +198,19 @@ fn bad_options_and_overwriting_the_take_are_refused() {
         &["render", t, "--cycles", "2"][..],
         &["render", t, "--last-cycle"][..],
         &["render", t, "--out", t][..],
+        &["render", m, "--out", b][..],
+        &["render", t, "--out", lower_s][..],
+        &["render", t, "--out", upper_s][..],
         &["render", "no-such-take.wav"][..],
     ] {
         let o = takedown(args);
         assert!(!o.status.success(), "{args:?} succeeded");
         assert_ne!(o.stderr.len(), 0, "{args:?}: no message");
     }
-    // The take is still a take.
+    // The takes are still takes, and nothing was written.
     assert_eq!(read_wav(&take).1.len(), common::take().0.len());
+    assert_eq!(read_wav(&named_mid).1.len(), common::take().0.len());
+    for p in [&beside, &lower, &upper] {
+        assert!(!p.exists(), "{} was written", p.display());
+    }
 }
