@@ -158,7 +158,7 @@ def main() -> None:
     t, m = distances(wavs)
     d = combine(t, m)
     iu = np.triu_indices(len(d), 1)
-    w = max(len(s) for s in names)
+    w = max(7, *(len(s) for s in names))  # the header's "nearest" is 7 wide
     print(f"{len(wavs)} renders; 1.0 = the median pair. timbre and motion are shown separately, then combined.\n")
     print(f"{'render':{w}s}  nearest{'':{w - 7}s}  dist  timbre motion  mean dist")
     for i, s in enumerate(names):
