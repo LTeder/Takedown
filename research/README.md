@@ -111,6 +111,12 @@ uv run python sketches/lens_compare.py TAKE.wav out/sketches/lens-compare/rust.j
 uv run python sketches/formula_export.py out/sketches/lens-compare/rust-loop.pkl --roll 2 --out out/sketches/lens-compare
 ```
 
+**`sketches/listen.py`: slider listening page.** Serves `sketches/sliders.html`, where the founder moves swing, decay, grit and crush over the Formula voice's loop of a take while it plays, marks it would use / close / no, and copies the result for Claude. It builds the `arrange` and `render_export` examples, reads each take in `data/golden/` (again only when the take or the reader changed), renders each setting on request in about 40 ms at -16 LUFS, plays stretches of the take itself, and logs every request to `session.jsonl`, which is read with his pasted answer.
+
+```bash
+uv run python sketches/listen.py serve [--port 8770] [--out out/sketches/sliders]
+```
+
 **Measurement tools.**
 
 ```bash

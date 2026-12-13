@@ -44,6 +44,7 @@ Pages are under `research/out/sketches/` (gitignored, on the founder's machine).
 | Six ideas, two variants each (2026-12-12) | Prepared, chirp, formula, chaos, breath, pulsar, 13 renders blind | Would use: Prepared half-time, Formula both, Breath pad, Pulsar double-time. Close: the rest. No: Chaos half-time | `01-261109_1228-ideas/` |
 | The take as a piece (2026-12-12) | The whole take as a 41-bar piece with abstract sections, per palette, plus a mix | Would use: Formula, Prepared, Mix. Close: Breath, Pulsar. No: Chaos | `01-261109_1228-piece/` |
 | Formula port check (2026-12-12) | The Rust Formula voice, the Python sketch and a shuffled-hits control, two variants | See below | `rust-formula/gate/` |
+| Find the loop you'd use (2026-12-12) | Both takes' Formula loops, three grooves, four sliders (swing, decay, grit, crush) re-rendered live; the second take's loop from its steady stretch only, two bars repeated | Pending | `sliders/` (served by `listen.py`; `session.jsonl` logs every setting heard) |
 
 Formula port check, verbatim: "I'm not sure what this latest listening test was supposed to demonstrate. There's 6 takes, and each half of those seem pretty self-similar. I wouldn't say any of the 6 are standouts at all, and previous rounds have produced takes that I find to be more interesting and more usable."
 
@@ -55,13 +56,15 @@ Reading: he could not tell Rust from Python (expected: they are bit-exact), and 
 2. **Measure before sending**, and say "measured, not heard": `measure.py` (punch, drone, on-grid share, whether level and brightness follow the performance; catches broken renders, says nothing about quality), `diversity.py`, `sections.py` (a piece section by section), spectrograms read by Claude.
 3. **About six renders**, chosen for spread with `diversity.py --pick`. A second variant of an idea goes in only when the variant is the question.
 4. **The page** is `research/sketches/page.html`, filled by `render.write_page`, which syntax-checks its script (a stray comment once shipped a blank page). It has one transport, renders at -16 LUFS, a reference row (never shuffled, no verdict), blind mode with a saved shuffle, verdicts no / close / would use plus a "couldn't make this another way" tick, one notes box, and a copy-out text the founder pastes into chat. Turn blind on once and leave it on. Open `index.html` from disk; `http.server` breaks audio seeking.
-5. **Log the same day** by editing sections 1 to 3 here. A new finding is one bullet with his words and the test name. A contradicted finding is edited, not appended.
+5. **A question about where a setting sits goes to the slider page**, not to a page of fixed renders: `uv run python sketches/listen.py serve` (from `research/`) reads each take once and renders any setting in about 40 ms at equal loudness. It asks one verdict per take (would use as one section of a track / close / no), what holds it back (groove, sound, too repetitive, other), and which sliders the app should have. It is served over http because it renders on demand (WebAudio fetches whole files, so the seeking problem above does not arise) and it is not blind (it asks for a setting, not a ranking). Read `session.jsonl` with the pasted verdict: the settings he listened through are evidence too. A slider whose positions sound alike is dead: measure adjacent positions before sending (Crush's first two steps change the waveform by under 5%, and the page says they are subtle).
+6. **Log the same day** by editing sections 1 to 3 here. A new finding is one bullet with his words and the test name. A contradicted finding is edited, not appended.
 
 ## 5. How verdicts steer the work
 
 - Would use leads and seeds the Rust voices; the unique tick marks what is worth building a voice for.
 - Close stays only with a stated reason.
 - No is dropped.
+- On the slider page: a setting he would use becomes the default for that voice and the start of the next one; a slider he ticks for the app becomes one of its first controls, the rest are fixed where he left them; "too repetitive" puts a second part (a fill, an arrangement across the take's sections) before any new voice; "groove" puts the lens first; "sound" brings the next voice sooner.
 
 ## 6. Open questions only the founder can answer
 
