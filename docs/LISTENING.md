@@ -70,7 +70,6 @@ Reading: he could not tell Rust from Python (expected: they are bit-exact), and 
 - Does a pad tuned to the room sound like a place, or out of tune against your piano?
 - Would you play a short progression on piano for the engine to follow, or does that break the idea that the mouth is the instrument?
 - How long can one beat run before it bores you? Give a bar count; the cap goes in the lens.
-- Will you record a second take (`docs/RECORDING-PROTOCOL.md`: about five minutes of deliberately mixed mouth sounds, room tone first)? It tests every threshold read off the first take, and the pipeline's first real listening question runs on it.
 - If a render still sounds low-bitrate, is the sheen in the attack, the tail or the top end?
 - Did anything surprise you, in either direction? That says where to go further.
 - Formula's reroll barely changes its abstract sections (the melody is your hum; the dice are nearly dead there). Does that matter to you?
