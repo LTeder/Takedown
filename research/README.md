@@ -129,6 +129,17 @@ uv run python sketches/world_plate.py      # likewise world_strings, world_loom,
 uv run python sketches/worlds_page.py      # then open out/sketches/worlds/page/index.html
 ```
 
+**`sketches/workbench.py`: the workbench.** A local page for shaping sounds: pick a take from `data/golden/`, record one in the browser or load a WAV (both saved to `data/takes/`, gitignored), crop it to 2 to 90 s, choose how it is read (speed, transpose, and quantise to a grid with a strength, a swing and a found or tapped tempo; `take_prep.py`), then render it through one of four worlds with that world's knobs, starting points and variation seed. It plays the render against the take, keeping the position when you switch, and keeps a history of renders to mark (would use, close, no, one of a kind) and save as presets.
+
+```bash
+uv run python sketches/workbench.py        # then open http://127.0.0.1:8790 (it serves only this machine)
+```
+
+- Every world module exposes `SPEC` (its knobs: label, plain-words help, range; one choice knob for its starting instrument; its named starting points) and `render(wav, knobs, seed)`; `world_api.py` defines both and caches the analysis by content. A starting point renders exactly what the world's command line renders for that setting.
+- Each world renders once at start so its compiled code is warm; a 25 s stretch then renders in 0.2 to 3.5 s. Renders run one at a time and are cached by take, settings and the world's code under `out/workbench/renders/`; prepared takes under `out/workbench/prepared/`.
+- `uv run python sketches/take_prep.py --check` checks quantise and swing on a synthetic take (no takes or CLI needed).
+- What the founder does is the data: `out/workbench/session.jsonl` logs every render (world, starting point, knobs, seed, take, reading), mark, preset and note; presets are JSON in `out/workbench/presets/<world>/` (`"format": "takedown-preset"`, version 1).
+
 **Measurement tools.**
 
 ```bash
@@ -142,7 +153,7 @@ uv run python sketches/sections.py out/sketches/TAKE-piece/form.pkl out/sketches
 - `diversity.py` measures how unlike each other renders are, by timbre (MFCC Gaussians, Mandel and Ellis 2005) and motion (fluctuation patterns, Pampalk 2006). `--pick K` chooses the K renders most unlike each other; `--pair A B` prints one distance. Its docstring explains the scale.
 - `sections.py` measures a piece section by section (level, balance, events per second, whether the render follows the sung notes) and draws each section with the notes on top. `--kinds hum whistle noise` limits it.
 
-Other files in `sketches/`: `sketch.py` (DSP helpers and the replay's three palettes), `precheck.py` (analyses a take through the CLI; its older MIDI pre-check also lives there), `page.html` (the listening page template; `worlds.html` is the sectioned one).
+Other files in `sketches/`: `sketch.py` (DSP helpers and the replay's three palettes), `take_prep.py` (reading a take for the workbench), `world_api.py` (the worlds' knob interface), `workbench.html` (its page), `precheck.py` (analyses a take through the CLI; its older MIDI pre-check also lives there), `page.html` (the listening page template; `worlds.html` is the sectioned one).
 
 ## Opening a listening page
 

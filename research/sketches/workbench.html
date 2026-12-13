@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Takedown workbench</title>
+<style>
+  :root {
+    --bg: #fcfcfb; --panel: #f3f2ef; --ink: #0b0b0b; --ink2: #52514e; --line: #dcdbd6;
+    --wave: #8a8984; --accent: #2a78d6; --crop: #2a78d622; --yes: #008300; --close: #c98500; --no: #e34948;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1a1a19; --panel: #262624; --ink: #f0efec; --ink2: #c3c2b7; --line: #3a3a37;
+      --wave: #7d7c76; --accent: #3987e5; --crop: #3987e533; --yes: #2fa32f; --close: #c98500; --no: #e66767; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 18px 16px 80px; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  p, .muted { color: var(--ink2); }
+  p { margin: 0 0 10px; }
+  .small { font-size: 13px; }
+  .panel { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 14px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button, select, input[type=number], input[type=text] { font: inherit; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--ink2); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.on { border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  input[type=number] { width: 84px; }
+  canvas { width: 100%; height: 90px; display: block; border-radius: 8px; background: var(--panel); cursor: crosshair; margin-top: 8px; }
+  .knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 18px; margin-top: 8px; }
+  .knob label { display: flex; justify-content: space-between; font-weight: 600; font-size: 14px; }
+  .knob label span { font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .knob input[type=range] { width: 100%; }
+  .knob .help { font-size: 12px; color: var(--ink2); }
+  .knob.changed label { color: var(--accent); }
+  .worlds { display: flex; gap: 8px; flex-wrap: wrap; }
+  .transport { position: sticky; top: 0; z-index: 3; background: var(--bg); border-bottom: 1px solid var(--line); padding: 8px 0; }
+  #time { font-variant-numeric: tabular-nums; color: var(--ink2); margin-left: auto; }
+  #status { color: var(--ink2); font-size: 13px; min-height: 1.4em; }
+  #status.err { color: var(--no); }
+  .hist { display: grid; gap: 8px; margin-top: 8px; }
+  .h { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
+  .h.cur { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .h .what { font-size: 14px; }
+  .h .what b { font-weight: 600; }
+  .h .acts { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+  .h .acts button { padding: 2px 8px; font-size: 13px; }
+  .h .acts button.sel[data-v="yes"] { background: var(--yes); color: #fff; border-color: var(--yes); }
+  .h .acts button.sel[data-v="close"] { background: var(--close); color: #fff; border-color: var(--close); }
+  .h .acts button.sel[data-v="no"] { background: var(--no); color: #fff; border-color: var(--no); }
+  .save { grid-column: 1 / -1; display: none; gap: 6px; }
+  .save.open { display: flex; flex-wrap: wrap; }
+  .save input[type=text] { flex: 1 1 200px; }
+  textarea { width: 100%; min-height: 70px; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  #meter { width: 120px; height: 8px; background: var(--panel); border-radius: 4px; overflow: hidden; display: none; }
+  #meter div { height: 100%; width: 0; background: var(--yes); }
+  kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Takedown workbench</h1>
+  <p>Pick or record a take, crop it, choose how it is read, then shape it through a sound world. Save what you like as a
+     preset; mark what you would use. Everything you render, mark and save is logged for Claude.</p>
+
+  <div class="transport">
+    <div class="row">
+      <button id="play" class="primary">Play</button>
+      <button id="srcTake" title="Your take with the settings in section 2 (crop, quantise, speed, transpose), levelled like the render">Your take, as read</button>
+      <button id="srcRender" class="on" title="The render you selected">Render</button>
+      <button id="srcPrev" title="The render you heard before this one" disabled>Previous</button>
+      <label class="small"><input type="checkbox" id="loop" checked> loop</label>
+      <span id="time">0:00</span>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <section class="panel">
+    <h2>1. Take</h2>
+    <div class="row">
+      <select id="take"></select>
+      <button id="rec">● Record</button>
+      <div id="meter"><div></div></div>
+      <label><button id="loadBtn">Load WAV…</button><input type="file" id="file" accept=".wav,audio/wav" hidden></label>
+    </div>
+    <canvas id="wave" width="2000" height="180" title="Drag to choose the stretch; drag its edges to adjust"></canvas>
+    <div class="row small" style="margin-top:6px">
+      <span>Stretch from <input type="number" id="start" step="0.1" min="0"> to <input type="number" id="end" step="0.1" min="0"> s</span>
+      <span id="cropLen" class="muted"></span>
+      <button id="playCrop">Hear this stretch raw</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>2. Shape your take</h2>
+    <p class="small">What the sound world hears: your take's speed, pitch and timing. These change your take before any sound is made.</p>
+    <div class="knobs" id="prepKnobsA"></div>
+    <div class="row small" style="margin-top:12px">
+      <span>Quantise to <select id="grid"></select></span>
+      <span>Tempo <input type="number" id="bpm" min="0" max="240" step="0.5" placeholder="find"> BPM</span>
+      <button id="tap" title="Tap along with your take: four taps or more">Tap</button>
+      <span id="found" class="muted"></span>
+    </div>
+    <div class="knobs" id="prepKnobsB"></div>
+    <canvas id="readWave" width="2000" height="140" style="display:none; cursor:default" title="Your take as the sound world hears it; with quantise on, the grid lines"></canvas>
+  </section>
+
+  <section class="panel">
+    <h2>3. Turn it into sound</h2>
+    <p class="small">The sound world your take plays, and how it plays it.</p>
+    <div class="worlds" id="worlds"></div>
+    <p class="small" id="about" style="margin-top:8px"></p>
+    <div class="row">
+      <span>Start from <select id="start_pt"></select></span>
+      <span title="Another random draw of the same settings: 0 is the starting point's own">Variation <input type="number" id="seed" min="0" max="99999" step="1" value="0"></span>
+      <button id="dice" title="Another random draw of the same settings">🎲</button>
+      <button id="reset">Reset knobs to the starting point</button>
+    </div>
+    <div class="knobs" id="knobs"></div>
+    <div class="row" style="margin-top:12px">
+      <button id="render" class="primary">Render</button>
+      <button id="saveCur" title="Save the knobs of the render you are hearing, with a name and what you hear">Save as preset…</button>
+      <label class="small"><input type="checkbox" id="auto" checked> render when I let go of a knob</label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>4. Renders</h2>
+    <p class="small">Newest first, kept when you reload. Load one to hear it and get its settings back. Save the ones worth keeping as presets: name them and say what you hear. A preset keeps the world's knobs, so it can be used on any take.</p>
+    <div class="hist" id="hist"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Notes for Claude</h2>
+    <textarea id="notes" placeholder="What you are after, what is missing, what a knob should do but doesn't…"></textarea>
+    <div class="row small" style="margin-top:6px"><button id="sendNote">Save note</button><span id="noteSaved" class="muted"></span></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const mss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const KEY = "takedown-workbench";
+const say = (t, err) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({ error: "the server sent something unreadable" }));
+  if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+  return d;
+}
+
+// ---------------------------------------------------------------- state
+let S = null;                 // /api/state
+let take = null;              // { id, seconds, peaks, url }
+let crop = { start: 0, end: 25 };
+let world = null;             // world spec
+let knobs = {};               // current knob values
+let startName = "";           // starting point the knobs came from
+const PREP = [  // how the take is read: the sliders; grid and tempo are their own controls
+  { id: "speed", label: "Speed", help: "Faster or slower, pitch kept", lo: 0.5, hi: 2, step: 0.01, def: 1, fmt: v => v.toFixed(2) + "×" },
+  { id: "transpose", label: "Transpose", help: "Your pitch moved, speed kept", lo: -12, hi: 12, step: 0.5, def: 0, fmt: v => (v > 0 ? "+" : "") + v + " semitones" },
+  { id: "strength", label: "Quantise strength", help: "0% keeps your timing; 100% puts every hit on the grid", lo: 0, hi: 1, step: 0.05, def: 1, fmt: v => Math.round(v * 100) + "%", quant: true },
+  { id: "swing", label: "Swing", help: "Makes every other grid step late, for a shuffle (not on triplet grids)", lo: 0, hi: 0.5, step: 0.01, def: 0, fmt: v => Math.round(v * 100) + "%", quant: true },
+];
+let prepVals = Object.fromEntries(PREP.map(k => [k.id, k.def]));
+let history = [];             // renders this session, newest first: { id, url, prepared_url, world, knobs, seed, start, take, prep, verdict, unique }
+let current = null, previous = null;
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { localStorage.removeItem(KEY); }
+const save = () => {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ take: take && take.id, crop, prepVals, grid: $("grid").value, bpm: $("bpm").value, world: world && world.id,
+      knobs, start: $("start_pt").value, startName, seed: $("seed").value, history: history.slice(0, 60), current: current && current.id, previous: previous && previous.id }));
+  } catch (e) {}
+};
+
+// ---------------------------------------------------------------- audio
+const ctx = new (window.AudioContext || window.webkitAudioContext)();
+const buffers = new Map();
+async function buffer(url) {
+  if (!buffers.has(url)) {
+    const p = fetch(url).then(r => { if (!r.ok) throw new Error(r.status === 404 ? "that render's file is gone (render it again)" : "audio " + r.status); return r.arrayBuffer(); }).then(b => ctx.decodeAudioData(b));
+    p.catch(() => buffers.delete(url));  // a failed load is tried again next time
+    buffers.set(url, p);
+    if (buffers.size > 24) buffers.delete(buffers.keys().next().value);
+  }
+  return buffers.get(url);
+}
+let playing = null;   // { src, gain, buf, startedAt, offset, url, from, to }
+let source = "render"; // "take" | "render" | "prev" | "crop"
+function position() {
+  if (!playing) return 0;
+  const len = playing.to - playing.from, t = ctx.currentTime - playing.startedAt + playing.offset;
+  return $("loop").checked ? (t % len) : Math.min(t, len);
+}
+function stopPlay() {
+  if (!playing) return 0;
+  const p = position(), g = playing.gain, s = playing.src;
+  g.gain.cancelScheduledValues(ctx.currentTime);
+  g.gain.setValueAtTime(g.gain.value, ctx.currentTime);
+  g.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.012);
+  s.stop(ctx.currentTime + 0.015);
+  playing = null;
+  $("play").textContent = "Play";
+  return p;
+}
+async function startPlay(url, offset, from = 0, to = null) {
+  const buf = await buffer(url);
+  await ctx.resume();
+  stopPlay();
+  const end = to === null ? buf.duration : Math.min(to, buf.duration);
+  const len = Math.max(0.05, end - from);
+  offset = ((offset % len) + len) % len;
+  const src = ctx.createBufferSource(), gain = ctx.createGain();
+  src.buffer = buf;
+  src.loop = $("loop").checked;
+  src.loopStart = from; src.loopEnd = end;
+  src.connect(gain).connect(ctx.destination);
+  gain.gain.setValueAtTime(0, ctx.currentTime);
+  gain.gain.linearRampToValueAtTime(1, ctx.currentTime + 0.012);
+  src.start(0, from + offset, src.loop ? undefined : len - offset);
+  playing = { src, gain, startedAt: ctx.currentTime, offset, url, from, to: end };
+  src.onended = () => { if (playing && playing.src === src) { playing = null; $("play").textContent = "Play"; } };
+  $("play").textContent = "Stop";
+}
+function urlFor(which) {
+  if (which === "take") return current ? current.prepared_url : null;
+  if (which === "prev") return previous ? previous.url : null;
+  return current ? current.url : null;
+}
+async function switchTo(which) {
+  source = which;
+  for (const [b, w] of [["srcTake", "take"], ["srcRender", "render"], ["srcPrev", "prev"]]) $(b).classList.toggle("on", w === which);
+  const url = urlFor(which);
+  if (playing && url) { const p = position(); await startPlay(url, p); }
+}
+$("play").onclick = async () => {
+  if (playing) { stopPlay(); return; }
+  const url = urlFor(source);
+  if (!url) { say("Render something first (or use “Hear this stretch as played”)."); return; }
+  try { await startPlay(url, 0); } catch (e) { say("Could not play: " + e.message, true); }
+};
+$("srcTake").onclick = () => switchTo("take");
+$("loop").onchange = async () => {  // takes effect at once, from where it is
+  if (!playing) return;
+  const p = position(), { url, from, to } = playing;
+  await startPlay(url, p, from, to === null ? null : to);
+};
+$("srcRender").onclick = () => switchTo("render");
+$("srcPrev").onclick = () => switchTo("prev");
+$("playCrop").onclick = async () => {
+  if (!take) return;
+  source = "crop";
+  for (const b of ["srcTake", "srcRender", "srcPrev"]) $(b).classList.remove("on");
+  try { await startPlay(take.url, 0, crop.start, crop.end); } catch (e) { say("Could not play: " + e.message, true); }
+};
+(function tick() {
+  $("time").textContent = playing ? mss(position()) + " / " + mss(playing.to - playing.from) : "";
+  drawWave();
+  requestAnimationFrame(tick);
+})();
+
+// ---------------------------------------------------------------- take and crop
+const cv = $("wave"), g2 = cv.getContext("2d");
+function drawWave() {
+  if (!take) return;
+  const W = cv.width, H = cv.height, d = take.seconds, x = t => t / d * W, n = take.peaks.length;
+  g2.clearRect(0, 0, W, H);
+  g2.fillStyle = css("--crop"); g2.fillRect(x(crop.start), 0, x(crop.end) - x(crop.start), H);
+  g2.fillStyle = css("--wave");
+  take.peaks.forEach(([lo, hi], i) => { const y0 = H / 2 - hi * H * 0.45, y1 = H / 2 - lo * H * 0.45; g2.fillRect(i / n * W, y0, Math.max(1, W / n), Math.max(1, y1 - y0)); });
+  g2.fillStyle = css("--accent");
+  g2.fillRect(x(crop.start) - 2, 0, 4, H); g2.fillRect(x(crop.end) - 2, 0, 4, H);
+  if (playing && source === "crop") g2.fillRect(x(crop.start + position()), 0, 2, H);
+  drawRead();
+}
+// the stretch as read: the prepared take of the current render, its grid, and the playhead when it plays
+const rv = $("readWave"), g3 = rv.getContext("2d");
+let readPeaks = null;  // { url, peaks, seconds }
+async function loadRead() {
+  if (!current) { rv.style.display = "none"; return; }
+  const url = current.prepared_url;
+  if (readPeaks && readPeaks.url === url) return;
+  try {
+    const b = await buffer(url), d = b.getChannelData(0), n = 1000, k = Math.max(1, Math.floor(d.length / n)), pk = [];
+    let top = 1e-9;
+    for (let i = 0; i < n; i++) { let lo = 0, hi = 0; for (let j = i * k; j < Math.min(d.length, (i + 1) * k); j++) { const v = d[j]; if (v < lo) lo = v; if (v > hi) hi = v; } pk.push([lo, hi]); top = Math.max(top, -lo, hi); }
+    readPeaks = { url, peaks: pk.map(([a, c]) => [a / top, c / top]), seconds: b.duration };
+    rv.style.display = "block";
+  } catch (e) { rv.style.display = "none"; }
+}
+function drawRead() {
+  if (!readPeaks || !current || current.prepared_url !== readPeaks.url) return;
+  const W = rv.width, H = rv.height, n = readPeaks.peaks.length, sp = current.prep.speed || 1, d = readPeaks.seconds;
+  g3.clearRect(0, 0, W, H);
+  const r = current.reading || {};
+  if (r.grid) { g3.fillStyle = css("--accent"); g3.globalAlpha = 0.4; for (const t of r.grid) g3.fillRect(t / sp / d * W - 1, 0, 2, H); g3.globalAlpha = 1; }
+  g3.fillStyle = css("--wave");
+  readPeaks.peaks.forEach(([lo, hi], i) => { const y0 = H / 2 - hi * H * 0.45, y1 = H / 2 - lo * H * 0.45; g3.fillRect(i / n * W, y0, Math.max(1, W / n), Math.max(1, y1 - y0)); });
+  if (playing && playing.url === readPeaks.url) { g3.fillStyle = css("--ink"); g3.fillRect(position() / d * W, 0, 3, H); }
+}
+function setCrop(a, b) {
+  const L = S.limits, d = take.seconds;
+  a = Math.max(0, Math.min(a, d - L.min_s)); b = Math.min(d, Math.max(b, a + L.min_s));
+  if (b - a > L.max_s) b = a + L.max_s;
+  crop = { start: Math.round(a * 10) / 10, end: Math.min(d, Math.round(b * 10) / 10) };  // never past the take's end
+  $("start").value = crop.start; $("end").value = crop.end;
+  $("cropLen").textContent = (crop.end - crop.start).toFixed(1) + " s" + (crop.end - crop.start > 40 ? " (long stretches render slower)" : "");
+  save();
+}
+let drag = null;
+cv.onmousedown = e => {
+  const r = cv.getBoundingClientRect(), t = (e.clientX - r.left) / r.width * take.seconds, tol = take.seconds * 0.01;
+  if (Math.abs(t - crop.start) < tol) drag = { edge: "start" };
+  else if (Math.abs(t - crop.end) < tol) drag = { edge: "end" };
+  else if (t > crop.start && t < crop.end) drag = { edge: "move", at: t, a: crop.start, b: crop.end };
+  else drag = { edge: "new", at: t };
+};
+window.addEventListener("mousemove", e => {
+  if (!drag || !take) return;
+  const r = cv.getBoundingClientRect(), t = Math.max(0, Math.min(take.seconds, (e.clientX - r.left) / r.width * take.seconds));
+  if (drag.edge === "start") setCrop(Math.min(t, crop.end - S.limits.min_s), crop.end);
+  else if (drag.edge === "end") setCrop(crop.start, Math.max(t, crop.start + S.limits.min_s));
+  else if (drag.edge === "move") { const dt = t - drag.at, w = drag.b - drag.a; const a = Math.max(0, Math.min(take.seconds - w, drag.a + dt)); setCrop(a, a + w); }
+  else setCrop(Math.min(drag.at, t), Math.max(drag.at, t));
+});
+window.addEventListener("mouseup", () => { if (drag) { drag = null; changed(); } });
+$("start").onchange = () => { setCrop(+$("start").value, crop.end); changed(); };
+$("end").onchange = () => { setCrop(crop.start, +$("end").value); changed(); };
+
+let takeAsk = 0;
+async function pickTake(id, keepCrop) {
+  say("Loading the take…");
+  const ask = ++takeAsk;
+  const d = await api("/api/take?id=" + encodeURIComponent(id));
+  if (ask !== takeAsk) return;  // a later choice won
+  take = { id, ...d };
+  $("take").value = id;
+  if (keepCrop && keepCrop.end <= take.seconds) setCrop(keepCrop.start, keepCrop.end);
+  else setCrop(0, Math.min(25, take.seconds));
+  say("");
+}
+$("take").onchange = () => pickTake($("take").value).then(changed).catch(e => say(e.message, true));
+
+// recording: raw samples from the microphone, no browser processing, sent as a 16-bit WAV
+let rec = null;
+function wavBytes(chunks, sr) {
+  const n = chunks.reduce((a, c) => a + c.length, 0), b = new ArrayBuffer(44 + n * 2), v = new DataView(b);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, "data"); v.setUint32(40, n * 2, true);
+  let o = 44;
+  for (const c of chunks) for (let i = 0; i < c.length; i++, o += 2) v.setInt16(o, Math.max(-1, Math.min(1, c[i])) * 32767, true);
+  return b;
+}
+$("rec").onclick = async () => {
+  if (rec) {  // stop
+    rec.stream.getTracks().forEach(t => t.stop()); rec.node.disconnect(); rec.srcNode.disconnect();
+    const { chunks } = rec; rec = null;
+    $("rec").textContent = "● Record"; $("meter").style.display = "none";
+    const secs = chunks.reduce((a, c) => a + c.length, 0) / ctx.sampleRate;
+    if (secs < 1) { say("That was under a second: nothing saved."); return; }
+    say("Saving the take (" + secs.toFixed(1) + " s)…");
+    try {
+      const r = await fetch("/api/upload", { method: "POST", headers: { "X-Name": "recording" }, body: wavBytes(chunks, ctx.sampleRate) });
+      const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+      await refreshState(); await pickTake(d.id); changed();
+      say("Recorded " + secs.toFixed(1) + " s. Choose a stretch, then render.");
+    } catch (e) { say("Could not save the recording: " + e.message, true); }
+    return;
+  }
+  try {
+    await ctx.resume();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    const code = "class R extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('takedown-rec',R)";
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+    const srcNode = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, "takedown-rec");
+    const chunks = [];
+    node.port.onmessage = e => {
+      chunks.push(e.data);
+      let pk = 0; for (const s of e.data) pk = Math.max(pk, Math.abs(s));
+      $("meter").firstElementChild.style.width = Math.min(100, pk * 100) + "%";
+      $("meter").firstElementChild.style.background = pk > 0.98 ? css("--no") : css("--yes");
+    };
+    srcNode.connect(node);
+    rec = { stream, node, srcNode, chunks };
+    stopPlay();
+    $("rec").textContent = "■ Stop"; $("meter").style.display = "block";
+    say("Recording… press Stop when you are done.");
+  } catch (e) { say("Could not open the microphone: " + e.message, true); }
+};
+$("loadBtn").onclick = e => { e.preventDefault(); $("file").click(); };
+$("file").onchange = async () => {
+  const f = $("file").files[0]; if (!f) return;
+  say("Loading " + f.name + "…");
+  try {
+    const r = await fetch("/api/upload", { method: "POST", headers: { "X-Name": f.name.replace(/\.wav$/i, "") }, body: await f.arrayBuffer() });
+    const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+    await refreshState(); await pickTake(d.id); changed();
+    say("Loaded " + f.name + ".");
+  } catch (e) { say("Could not load it: " + e.message, true); }
+  $("file").value = "";
+};
+
+// ---------------------------------------------------------------- reading the take
+function slider(spec, value, onInput, onCommit) {
+  const box = document.createElement("div"); box.className = "knob";
+  const lab = document.createElement("label"), val = document.createElement("span");
+  lab.textContent = spec.label; lab.append(val);
+  const r = document.createElement("input"); r.type = "range";
+  r.min = spec.lo; r.max = spec.hi; r.step = spec.step || (spec.kind === "int" ? 1 : "any"); r.value = value;  // "any": a starting point's exact value is kept
+  const help = document.createElement("div"); help.className = "help"; help.textContent = spec.help || "";
+  const show = v => { val.textContent = spec.fmt ? spec.fmt(v) : fmtNum(v, spec); };
+  show(+r.value);
+  r.oninput = () => { show(+r.value); onInput(+r.value, box); };
+  r.onchange = () => onCommit(+r.value);
+  r.ondblclick = () => {  // back to the starting point's value
+    r.value = spec.def !== undefined ? spec.def : spec.default; r.oninput(); r.onchange(); };
+  box.append(lab, r, help);
+  return box;
+}
+const UNITS = { st: "semitones", oct: "octaves" };
+const fmtNum = (v, k) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) + (k.unit ? " " + (UNITS[k.unit] || k.unit) : "");
+function drawPrep() {
+  $("prepKnobsA").textContent = ""; $("prepKnobsB").textContent = "";
+  for (const k of PREP) {
+    const el = slider(k, prepVals[k.id], v => { prepVals[k.id] = v; }, () => { save(); if (!k.quant || $("grid").value !== "off") changed(); });
+    if (k.quant) el.dataset.quant = "1";
+    $(k.quant ? "prepKnobsB" : "prepKnobsA").append(el);
+  }
+  quantOn();
+}
+function quantOn() {
+  const on = $("grid").value !== "off";
+  for (const el of document.querySelectorAll("[data-quant]")) { el.style.opacity = on ? 1 : 0.45; el.title = on ? "" : "Choose a grid to quantise"; }
+  $("bpm").disabled = $("tap").disabled = !on;
+}
+let taps = [];
+$("tap").onclick = () => {
+  const t = performance.now() / 1000;
+  taps = taps.filter(x => t - x < 3).concat(t);
+  if (taps.length >= 4) {
+    const d = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+    $("bpm").value = (Math.round(120 / d) / 2).toFixed(1);
+    $("found").textContent = "tapped";
+    save();
+  }
+};
+$("bpm").onchange = () => { save(); changed(); };
+$("grid").onchange = () => { quantOn(); save(); changed(); };
+function prep() {
+  const grid = $("grid").value, bpm = +$("bpm").value || 0;
+  return { start: crop.start, end: crop.end, grid, strength: prepVals.strength, swing: prepVals.swing, bpm: Math.max(0, bpm), speed: prepVals.speed, transpose: prepVals.transpose };
+}
+
+// ---------------------------------------------------------------- worlds
+function drawWorlds() {
+  const box = $("worlds"); box.textContent = "";
+  for (const w of S.worlds) {
+    const b = document.createElement("button");
+    b.textContent = w.name || w.id;
+    b.disabled = !w.knobs;
+    b.title = w.knobs ? w.about : w.status;
+    if (world && world.id === w.id) b.className = "on";
+    b.onclick = () => { pickWorld(w.id); changed(); };
+    box.append(b);
+  }
+}
+function startOptions() {
+  const sel = $("start_pt"); sel.textContent = "";
+  for (const name of Object.keys(world.starts)) { const o = document.createElement("option"); o.value = "s:" + name; o.textContent = name.replace(/[_-]+/g, " "); sel.append(o); }
+  for (const p of (S.presets[world.id] || [])) { const o = document.createElement("option"); o.value = "p:" + p.name; o.textContent = "★ " + p.name; sel.append(o); }
+}
+function pickWorld(id, values) {
+  world = S.worlds.find(w => w.id === id && w.knobs);
+  if (!world) return;
+  drawWorlds();
+  $("about").textContent = world.about + (world.status !== "ready" ? " (" + world.status + ")" : "");
+  startOptions();
+  const first = Object.keys(world.starts)[0];
+  startName = first;
+  knobs = values ? { ...values } : { ...world.starts[first] };
+  $("start_pt").value = "s:" + first;
+  drawKnobs();
+  save();
+}
+$("start_pt").onchange = () => {
+  const v = $("start_pt").value;
+  if (v.startsWith("s:")) { startName = v.slice(2); knobs = { ...world.starts[startName] }; }
+  else {
+    const p = (S.presets[world.id] || []).find(p => p.name === v.slice(2));
+    if (!p) return;
+    startName = p.name; knobs = { ...p.knobs }; $("seed").value = p.seed || 0;
+  }
+  drawKnobs(); changed();
+};
+$("reset").onclick = () => { $("start_pt").onchange(); };
+function base() {
+  const v = $("start_pt").value;
+  return v.startsWith("s:") ? world.starts[v.slice(2)] : ((S.presets[world.id] || []).find(p => p.name === v.slice(2)) || {}).knobs || {};
+}
+function drawKnobs() {
+  const box = $("knobs"); box.textContent = "";
+  const ref = base();
+  for (const k of world.knobs) {
+    if (k.id === "base") continue;  // set by "Start from"
+    if (k.kind === "choice") {
+      const d = document.createElement("div"); d.className = "knob";
+      const lab = document.createElement("label"); lab.textContent = k.label;
+      const sel = document.createElement("select"); sel.style.width = "100%";
+      for (const c of k.choices) { const o = document.createElement("option"); o.value = c; o.textContent = c.replace(/[_-]+/g, " "); sel.append(o); }
+      sel.value = knobs[k.id];
+      sel.onchange = () => { knobs[k.id] = sel.value; d.classList.toggle("changed", sel.value !== ref[k.id]); changed(); };
+      const help = document.createElement("div"); help.className = "help"; help.textContent = k.help;
+      d.classList.toggle("changed", knobs[k.id] !== ref[k.id]);
+      d.append(lab, sel, help); box.append(d);
+    } else {
+      const el = slider({ ...k, def: ref[k.id] }, knobs[k.id], (v, b) => { knobs[k.id] = v; b.classList.toggle("changed", Math.abs(v - ref[k.id]) > 1e-9); }, () => changed());
+      el.classList.toggle("changed", Math.abs(knobs[k.id] - ref[k.id]) > 1e-9);
+      box.append(el);
+    }
+  }
+}
+$("seed").onchange = () => changed();
+$("dice").onclick = () => { $("seed").value = Math.floor(Math.random() * 99999) + 1; changed(); };
+
+// ---------------------------------------------------------------- rendering
+let busy = false, again = false;
+function changed() { save(); if ($("auto").checked && world && take) doRender(); }
+$("render").onclick = () => doRender();
+$("saveCur").onclick = () => {
+  const f = document.querySelector(".h.cur .save");
+  if (!f) { say("Render something first, then save it."); return; }
+  f.classList.add("open"); f.scrollIntoView({ block: "center" }); f.querySelector("input").focus();
+};
+async function doRender() {
+  if (!world || !take) return;
+  if (busy) { again = true; return; }  // the latest settings render as soon as this one is back
+  busy = true; again = false;
+  $("render").disabled = true;
+  const req = { take: take.id, prep: prep(), world: world.id, start: startName, knobs: { ...knobs }, seed: +$("seed").value || 0 };
+  const t0 = performance.now();
+  say("Rendering " + world.name + "…" + (world.status !== "ready" ? " (the first render of a world takes longer)" : ""));
+  try {
+    const d = await api("/api/render", req);
+    await buffer(d.url);
+    const entry = { ...d, start: startName, verdict: null, unique: false };
+    const dup = history.findIndex(h => h.id === d.id);
+    if (dup >= 0) history.splice(dup, 1);
+    history.unshift(entry);
+    if (current && current.id !== d.id) previous = current;
+    current = entry;
+    showReading(d.reading);
+    loadRead();
+    say((d.cached ? "Rendered before" : "Rendered in " + ((performance.now() - t0) / 1000).toFixed(1) + " s") + ". " + (playing ? "" : "Press Play (or Space)."));
+    drawHistory();
+    if (playing) await switchTo(source === "crop" ? "render" : source);
+  } catch (e) { say("Render failed: " + e.message, true); }
+  busy = false; $("render").disabled = false;
+  if (again) doRender();
+}
+
+function showReading(r) {
+  r = r || {};
+  let t = r.note || "";
+  if (r.bpm) t = r.onsets + " hits found, " + (r.bpm_found ? "tempo found: " : "tempo ") + r.bpm + " BPM" + (r.median_move_ms !== undefined ? ", hits moved " + r.median_move_ms + " ms (median)" : "");
+  if (r.onsets !== undefined && r.onsets < 4) t = "Only " + r.onsets + " hits in this stretch: little to quantise. " + t;
+  if (r.step_ms && r.median_move_ms > r.step_ms / 4) t += ". Your timing drifts against one tempo here: a shorter stretch, or tapping the tempo, fits better";
+  $("found").textContent = t;
+}
+function startKnobs(wid, name) {  // a starting point's or a saved preset's knob values
+  const spec = S.worlds.find(w => w.id === wid);
+  if (spec && spec.starts && spec.starts[name]) return spec.starts[name];
+  const p = (S.presets[wid] || []).find(p => p.name === name);
+  return p ? p.knobs : null;
+}
+function describe(h) {
+  const spec = S.worlds.find(w => w.id === h.world);
+  const ref = startKnobs(h.world, h.start);
+  const diffs = spec ? spec.knobs.filter(k => ref && (k.kind === "choice" ? h.knobs[k.id] !== ref[k.id] : Math.abs(h.knobs[k.id] - ref[k.id]) > 1e-9))
+    .map(k => k.label.toLowerCase() + " " + (k.kind === "choice" ? h.knobs[k.id] : fmtNum(h.knobs[k.id], k))) : [];
+  const p = h.prep, reading = [];
+  if (p.grid !== "off") reading.push("quantised " + p.grid + (p.strength < 1 ? " " + Math.round(p.strength * 100) + "%" : "") + (p.swing ? " swing " + Math.round(p.swing * 100) + "%" : ""));
+  if (p.speed !== 1) reading.push(p.speed.toFixed(2) + "×");
+  if (p.transpose) reading.push((p.transpose > 0 ? "+" : "") + p.transpose + " st");
+  return { title: (spec ? spec.name : h.world) + " · " + String(h.start).replace(/[_-]+/g, " "),
+           detail: [h.take.split("/").pop() + " " + mss(p.start) + "–" + mss(p.end), ...reading, ...diffs, h.seed ? "variation " + h.seed : ""].filter(Boolean).join(" · ") };
+}
+function drawHistory() {
+  $("srcPrev").disabled = !previous;
+  save();
+  const box = $("hist"); box.textContent = "";
+  if (!history.length) { box.innerHTML = '<p class="small">Nothing rendered yet.</p>'; return; }
+  history.forEach((h, i) => {
+    const el = document.createElement("div"); el.className = "h" + (current && current.id === h.id ? " cur" : "");
+    const what = document.createElement("div"); what.className = "what";
+    const d = describe(h);
+    const b = document.createElement("b"); b.textContent = "#" + (history.length - i) + " " + d.title;
+    const s = document.createElement("div"); s.className = "small muted"; s.textContent = d.detail;
+    what.append(b, s);
+    const acts = document.createElement("div"); acts.className = "acts";
+    const btn = (text, fn, cls) => { const x = document.createElement("button"); x.textContent = text; if (cls) x.className = cls; x.onclick = fn; acts.append(x); return x; };
+    btn("Load", () => loadEntry(h));
+    btn("Save as preset…", () => { form.classList.toggle("open"); nm.focus(); });
+    const a = document.createElement("a"); a.href = h.url; a.download = "takedown-" + h.world + "-" + (history.length - i) + ".wav";
+    const dl = document.createElement("button"); dl.textContent = "WAV"; a.append(dl); acts.append(a);
+    for (const [v, t] of [["yes", "Would use"], ["close", "Close"], ["no", "No"]]) {
+      const x = btn(t, () => mark(h, h.verdict === v ? null : v), h.verdict === v ? "sel" : ""); x.dataset.v = v;
+    }
+    const u = btn(h.unique ? "★ one of a kind" : "☆", () => { h.unique = !h.unique; mark(h, h.verdict); }); u.title = "Couldn't make this another way";
+    const form = document.createElement("div"); form.className = "save";
+    const nm = document.createElement("input"); nm.type = "text"; nm.placeholder = "Name"; nm.maxLength = 64;
+    const nt = document.createElement("input"); nt.type = "text"; nt.placeholder = "What you hear, what it is for (optional)";
+    const ok = document.createElement("button"); ok.textContent = "Save";
+    ok.onclick = async () => {
+      if (!nm.value.trim()) { say("Name the preset first.", true); nm.focus(); return; }
+      try {
+        S.presets = await api("/api/preset", { name: nm.value.trim(), notes: nt.value, world: h.world, knobs: h.knobs, seed: h.seed, take: h.take, prep: h.prep, render: h.id });
+        if (world && world.id === h.world) {
+          const sel = $("start_pt").value;
+          startOptions();
+          if (current && current.id === h.id) { $("start_pt").value = "p:" + nm.value.trim(); startName = nm.value.trim(); h.start = startName; }
+          else $("start_pt").value = sel;
+          drawKnobs();
+        }
+        form.classList.remove("open"); say("Saved “" + nm.value.trim() + "”.");
+      } catch (e) { say("Could not save: " + e.message, true); }
+    };
+    form.append(nm, nt, ok);
+    el.append(what, acts, form);
+    box.append(el);
+  });
+}
+async function mark(h, v) {
+  h.verdict = v;
+  try { await api("/api/mark", { render: h.id, verdict: v, unique: h.unique }); } catch (e) { say("Could not log the mark: " + e.message, true); }
+  drawHistory();
+}
+async function loadEntry(h) {
+  if (current && current.id !== h.id) previous = current;
+  current = h;
+  if (take.id !== h.take) await pickTake(h.take, { start: h.prep.start, end: h.prep.end });
+  else setCrop(h.prep.start, h.prep.end);
+  for (const k of PREP) prepVals[k.id] = h.prep[k.id];
+  $("grid").value = h.prep.grid; $("bpm").value = h.prep.bpm || "";
+  drawPrep();
+  pickWorld(h.world, h.knobs);
+  const opt = [...$("start_pt").options].find(o => o.value.slice(2) === h.start);
+  if (opt) $("start_pt").value = opt.value;
+  startName = h.start;
+  drawKnobs();
+  $("seed").value = h.seed;
+  showReading(h.reading);
+  loadRead();
+  drawHistory();
+  if (playing) await switchTo("render");
+}
+
+// ---------------------------------------------------------------- notes, keys, start
+$("sendNote").onclick = async () => {
+  try { await api("/api/note", { text: $("notes").value }); $("noteSaved").textContent = "Saved."; } catch (e) { $("noteSaved").textContent = e.message; }
+};
+document.addEventListener("keyup", e => { if (e.code === "Space" && e.target.tagName === "BUTTON") e.preventDefault(); });  // Space plays; it does not also press the focused button
+document.addEventListener("keydown", e => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.target.type !== "range" && e.target.type !== "checkbox") return;
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) $("play").onclick(); }
+});
+function restore() {  // knobs, starting point, variation and render history from the last visit, where they still fit
+  const ok = h => h && typeof h.url === "string" && /^\/audio\/render\/[0-9a-f]{20}\.wav$/.test(h.url) && typeof h.take === "string"
+    && h.prep && typeof h.prep.start === "number" && h.knobs && typeof h.knobs === "object" && S.worlds.some(w => w.id === h.world && w.knobs);
+  if (Array.isArray(saved.history)) history = saved.history.filter(ok);
+  current = history.find(h => h.id === saved.current) || null;
+  previous = history.find(h => h.id === saved.previous) || null;
+  if (!world || saved.world !== world.id || !saved.knobs || typeof saved.knobs !== "object") return;
+  try { world.knobs.forEach(k => { const v = saved.knobs[k.id]; if (k.kind === "choice" ? !k.choices.includes(v) : !(typeof v === "number" && v >= k.lo && v <= k.hi)) throw 0; }); }
+  catch (e) { return; }
+  knobs = { ...saved.knobs };
+  if ([...$("start_pt").options].some(o => o.value === saved.start)) { $("start_pt").value = saved.start; startName = saved.startName; }
+  if (/^\d{1,5}$/.test(saved.seed || "")) $("seed").value = saved.seed;
+  drawKnobs();
+}
+async function refreshState() {
+  S = await api("/api/state");
+  const sel = $("take"), was = sel.value; sel.textContent = "";
+  for (const t of S.takes) { const o = document.createElement("option"); o.value = t.id; o.textContent = (t.kind === "golden" ? "" : "recorded: ") + t.name; sel.append(o); }
+  if (was) sel.value = was;
+  for (const w of S.worlds) if (world && w.id === world.id && w.knobs) world = w;
+  drawWorlds();
+}
+(async function init() {
+  try {
+    await refreshState();
+    $("grid").textContent = "";
+    for (const g of S.grids) { const o = document.createElement("option"); o.value = g; o.textContent = g === "off" ? "off (as played)" : g; $("grid").append(o); }
+    if (saved.prepVals) for (const k of PREP) if (typeof saved.prepVals[k.id] === "number" && saved.prepVals[k.id] >= k.lo && saved.prepVals[k.id] <= k.hi) prepVals[k.id] = saved.prepVals[k.id];
+    if (S.grids.includes(saved.grid)) $("grid").value = saved.grid;
+    if (typeof saved.bpm === "string" && /^\d*\.?\d*$/.test(saved.bpm)) $("bpm").value = saved.bpm;
+    drawPrep();
+    const tid = S.takes.some(t => t.id === saved.take) ? saved.take : (S.takes[0] || {}).id;
+    if (!tid) { say("No takes yet: record one or load a WAV.", true); return; }
+    await pickTake(tid, saved.crop && typeof saved.crop.start === "number" ? saved.crop : null);
+    const wid = S.worlds.some(w => w.id === saved.world && w.knobs) ? saved.world : (S.worlds.find(w => w.knobs) || {}).id;
+    if (wid) pickWorld(wid);
+    restore();
+    if (current) { showReading(current.reading); loadRead(); }
+    drawHistory();
+    const warming = S.worlds.filter(w => w.status !== "ready").map(w => (w.name || w.id) + ": " + w.status);
+    say(warming.length ? "Getting ready: " + warming.join("; ") : current ? "Ready. Press Play (or Space) to hear your last render." : "Ready. Press Render.");
+    if (warming.some(s => s.includes("warming"))) setTimeout(async function poll() {
+      await refreshState();
+      const left = S.worlds.filter(w => w.status === "warming");
+      if (left.length) setTimeout(poll, 2000); else if (!history.length) say("Ready. Press Render.");
+    }, 2000);
+  } catch (e) { say("Could not start: " + e.message, true); }
+})();
+</script>
+</body>
+</html>

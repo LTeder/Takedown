@@ -1,0 +1,429 @@
+"""The workbench: record or load a take, read it, and shape it through a sound world.
+
+    uv run python sketches/workbench.py [--port 8790]
+
+then open http://127.0.0.1:8790 (it serves only this machine). The page (workbench.html) picks a
+take (the takes in data/golden/, or one recorded or loaded on the page, saved to data/takes/),
+crops it, reads it (speed, transpose, quantise: take_prep.py), and renders it through one of the
+sound worlds with that world's knobs (world_api.py), at -16 LUFS. Renders and prepared takes are
+cached by content, settings and the code that made them under out/workbench/. Presets the founder saves go to
+out/workbench/presets/<world>/<name>.json; every render, mark, preset and note is appended to
+out/workbench/session.jsonl, which is how Claude reads what he did.
+
+Renders run one at a time: a world uses up to four threads, and the page only asks for the next
+render once the last has come back.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from dataclasses import asdict, fields
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import render  # noqa: E402
+import take_prep  # noqa: E402
+import world_api  # noqa: E402
+from worlds_page import level  # noqa: E402
+
+ROOT = world_api.ROOT
+GOLDEN = ROOT / "data" / "golden"
+TAKES = ROOT / "data" / "takes"
+OUT = ROOT / "out" / "workbench"
+RENDERS = OUT / "renders"
+PREVIEWS = OUT / "takes"
+PRESETS = OUT / "presets"
+LOG = OUT / "session.jsonl"
+WORLDS = ["strings", "loom", "router", "plate"]  # the order the page offers them: the founder's verdicts, best first
+PRESET_FORMAT = {"format": "takedown-preset", "version": 1}
+MAX_UPLOAD = 200 * 1024 * 1024
+MAX_JSON = 256 * 1024
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
+
+LOCK = threading.Lock()  # one render at a time
+LOG_LOCK = threading.Lock()
+WORLD = {}  # id -> module
+CODE = {}  # id -> content hash of the world's code as imported
+SHARED = hashlib.blake2b("".join(world_api.file_key(p) for p in sorted(HERE.glob("*.py"))).encode(), digest_size=10).hexdigest()  # every sketch a world may import
+STATUS = {}  # id -> "loading" | "warming" | "ready" | error text
+
+
+def log(kind: str, **data) -> None:
+    rec = {"t": datetime.now().isoformat(timespec="seconds"), "kind": kind, **data}
+    with LOG_LOCK:
+        OUT.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+
+def takes() -> list[dict]:
+    out = []
+    for folder, kind in ((GOLDEN, "golden"), (TAKES, "takes")):
+        for p in sorted(folder.glob("*.wav")):
+            out.append({"id": f"{kind}/{p.stem}", "name": p.stem, "kind": kind, "path": p})
+    return out
+
+
+def take_path(tid: str) -> Path:
+    for t in takes():
+        if t["id"] == tid:
+            return t["path"]
+    raise ValueError(f"no take {tid!r}")
+
+
+def preview(tid: str) -> tuple[Path, dict]:
+    """The whole take, mono 48 kHz at -16 LUFS for the page to play, and its waveform."""
+    src = take_path(tid)
+    k = world_api.file_key(src)
+    wav, meta = PREVIEWS / f"{k}.wav", PREVIEWS / f"{k}.json"
+    if not (wav.exists() and meta.exists()):
+        with LOCK:
+            if not (wav.exists() and meta.exists()):
+                x = take_prep.load(src)
+                y, _ = render.for_listening(x, take_prep.SR)
+                take_prep.write(wav, y)
+                take_prep.write_text(meta, json.dumps({"seconds": len(x) / take_prep.SR, "peaks": take_prep.peaks(x)}))
+    return wav, json.loads(meta.read_text())
+
+
+def prep_of(d: dict) -> take_prep.Prep:
+    if not isinstance(d, dict):
+        raise ValueError("prep is an object of reading settings")
+    known = {f.name for f in fields(take_prep.Prep)}
+    extra = set(d) - known
+    if extra:
+        raise ValueError(f"unknown reading settings {sorted(extra)}")
+    for k, v in d.items():
+        if k != "grid" and (isinstance(v, bool) or not isinstance(v, (int, float))):
+            raise ValueError(f"{k} is not a number")
+    vals = {k: (str(v) if k == "grid" else float(v)) for k, v in d.items()}
+    return take_prep.Prep(**vals)
+
+
+def world_file(wid: str) -> Path:
+    return HERE / f"world_{wid}.py"
+
+
+def load_worlds() -> None:
+    for wid in WORLDS:
+        STATUS[wid] = "loading"
+        try:
+            code = world_api.file_key(world_file(wid)) + SHARED
+            m = importlib.import_module(f"world_{wid}")
+            if not hasattr(m, "SPEC") or not hasattr(m, "render"):
+                raise RuntimeError("has no SPEC and render() yet")
+            WORLD[wid] = m
+            CODE[wid] = code
+            STATUS[wid] = "warming"
+        except Exception as e:  # a world that fails to load is shown as such; the others still work
+            STATUS[wid] = f"unavailable: {e}"
+            traceback.print_exc()
+
+
+def warm() -> None:
+    """Render each world once on a short stretch, so its compiled code is ready before the founder asks."""
+    try:
+        src = next((t["path"] for t in takes() if t["kind"] == "golden"), None)
+        if src is None:
+            raise RuntimeError("no take in data/golden to warm up on")
+        length = len(take_prep.load(src)) / take_prep.SR
+        a = min(28.0, max(0.0, length - 4.0))
+        with LOCK:
+            wav, _ = take_prep.prepare(src, take_prep.Prep(start=a, end=a + 3.0))
+    except Exception as e:
+        print(f"warm-up skipped: {e}")
+        for wid in WORLD:
+            STATUS[wid] = "ready"
+        return
+    for wid, m in WORLD.items():
+        try:
+            t = time.time()
+            with LOCK:
+                m.render(wav, m.SPEC.start(next(iter(m.SPEC.starts))), 0)
+            STATUS[wid] = "ready"
+            print(f"{wid} warm in {time.time() - t:.1f} s")
+        except Exception as e:
+            STATUS[wid] = f"failed to warm: {e}"
+            traceback.print_exc()
+
+
+def presets() -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for wid in WORLDS:
+        for p in sorted((PRESETS / wid).glob("*.json")):
+            try:
+                d = json.loads(p.read_text())
+                if d.get("format") == PRESET_FORMAT["format"]:
+                    out.setdefault(wid, []).append(d)
+            except (OSError, ValueError):
+                continue
+    return out
+
+
+def do_render(req: dict) -> dict:
+    wid = req.get("world")
+    if wid not in WORLD:
+        raise ValueError(f"world {wid!r} is {STATUS.get(wid, 'unknown')}")
+    m = WORLD[wid]
+    if not isinstance(req.get("knobs"), dict):
+        raise ValueError("knobs is an object of knob values")
+    knobs = m.SPEC.check(req["knobs"])
+    seed = req.get("seed", 0)
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**31:
+        raise ValueError("seed out of range")
+    src = take_path(str(req.get("take")))
+    prep = prep_of(req.get("prep", {}))
+    h = hashlib.blake2b(digest_size=10)
+    h.update(take_prep.key(src, prep).encode())
+    h.update(json.dumps({"w": wid, "k": knobs, "s": seed}, sort_keys=True).encode())
+    h.update(CODE[wid].encode())  # changed code renders again, once the server restarts
+    rid = h.hexdigest()
+    out, meta = RENDERS / f"{rid}.wav", RENDERS / f"{rid}.json"
+    cached = out.exists() and meta.exists()
+    if not cached:
+        with LOCK:
+            cached = out.exists() and meta.exists()  # the same request may have rendered while this one waited
+            if not cached:
+                t = time.time()
+                wav, info = take_prep.prepare(src, prep)
+                t_prep = time.time() - t
+                y, sr = m.render(wav, knobs, seed)
+                t_render = time.time() - t - t_prep
+                y = np.asarray(y, dtype=np.float64)
+                if not np.all(np.isfinite(y)):
+                    raise RuntimeError("the world returned NaN or infinity")
+                if np.abs(y).max() < 1e-6:
+                    raise ValueError("these settings made no sound from this stretch: some settings need your hits or your hum to play them "
+                                     "(raise a knob that answers them, such as Hits or Sing along), or choose another stretch")
+                y, held = level_render(y, sr)
+                write_wav(out, y, sr)
+                take_prep.write_text(meta, json.dumps({"id": rid, "world": wid, "knobs": knobs, "seed": seed, "take": req.get("take"),
+                                                       "prep": asdict(prep), "prepared": wav.stem, "reading": info, "held_back_db": held,
+                                                       "seconds": round(len(y) / sr, 2), "prep_s": round(t_prep, 2), "render_s": round(t_render, 2)}))
+    d = json.loads(meta.read_text())
+    log("render", cached=cached, start=str(req.get("start", ""))[:80], **{k: d[k] for k in ("id", "world", "knobs", "seed", "take", "prep", "render_s")})
+    return {**d, "url": f"/audio/render/{rid}.wav", "prepared_url": f"/audio/prepared/{d['prepared']}.wav", "cached": cached}
+
+
+def level_render(y: np.ndarray, sr: int) -> tuple[np.ndarray, float]:
+    """The worlds page's levelling (-16 LUFS by the mid channel, soft clip above 0.7), with the gain held back
+    so the loudest peak goes at most 3 dB into the clip: a render that is mostly sub-bass would otherwise be
+    pushed hard into it. Returns the audio and how many dB it was held back."""
+    mid = y.mean(axis=1) if y.ndim == 2 else y
+    want = 10 ** ((render.TARGET_LUFS - render.lufs(mid, sr)) / 20)
+    gain = min(want, 0.7 * 10 ** (3 / 20) / float(np.abs(y).max()))
+    return level(y * gain / want, sr), round(float(20 * np.log10(want / gain)), 1)
+
+
+def write_wav(path: Path, y: np.ndarray, sr: int) -> None:
+    """Mono or stereo, 16-bit, written whole or not at all."""
+    from scipy.io import wavfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.stem}.{threading.get_ident()}.tmp.wav")
+    wavfile.write(tmp, sr, (np.clip(y, -1, 1) * 32767).astype(np.int16))
+    tmp.replace(path)
+
+
+def save_preset(req: dict) -> dict:
+    wid = req.get("world")
+    if wid not in WORLD:
+        raise ValueError(f"world {wid!r} is not available")
+    name = str(req.get("name", "")).strip()
+    if not NAME.match(name):
+        raise ValueError("a preset name is 1 to 64 letters, digits, spaces, dots, dashes or underscores")
+    rec = {**PRESET_FORMAT, "name": name, "notes": str(req.get("notes", ""))[:4000], "world": wid,
+           "knobs": WORLD[wid].SPEC.check(req.get("knobs", {})), "seed": int(req.get("seed", 0)),
+           "take": str(req.get("take", "")), "prep": asdict(prep_of(req.get("prep", {}))), "render": str(req.get("render", "")),
+           "saved": datetime.now().isoformat(timespec="seconds")}
+    path = PRESETS / wid / (re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-").lower() + ".json")
+    if path.exists():  # the same name saves over it; a different name that files the same way is refused
+        try:
+            other = json.loads(path.read_text()).get("name")
+        except (OSError, ValueError):
+            other = None
+        if other is not None and other != name:
+            raise ValueError(f"“{other}” is already saved under almost the same name: choose another")
+    take_prep.write_text(path, json.dumps(rec, indent=1) + "\n")
+    log("preset", **rec)
+    return presets()
+
+
+def save_upload(body: bytes, name: str) -> dict:
+    from scipy.io import wavfile
+    import io
+
+    try:
+        sr, x = wavfile.read(io.BytesIO(body))
+    except Exception as e:
+        raise ValueError(f"not a WAV file this reader understands ({e}); export 16- or 24-bit PCM WAV") from e
+    secs = len(x) / sr
+    if not take_prep.MIN_S <= secs <= 600:
+        raise ValueError(f"a take is {take_prep.MIN_S:.0f} s to 10 min long (this is {secs:.1f} s)")
+    xf = x.astype(np.float64)
+    if x.dtype == np.uint8:  # 8-bit WAV is offset by 128
+        xf = (xf - 128) / 128
+    elif np.issubdtype(x.dtype, np.integer):
+        xf /= -float(np.iinfo(x.dtype).min)
+    peak = float(np.abs(xf).max())
+    if peak < 1e-4:
+        raise ValueError("this recording is silent (its loudest sample is under -80 dBFS): check the input device")
+    stem = datetime.now().strftime("%Y-%m-%d-%H%M%S") + "-" + (re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-").lower()[:40] or "take")
+    TAKES.mkdir(parents=True, exist_ok=True)
+    (TAKES / f"{stem}.wav").write_bytes(body)
+    log("take", id=f"takes/{stem}", seconds=round(secs, 2), sr=sr)
+    return {"id": f"takes/{stem}", "seconds": secs}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a) -> None:
+        pass
+
+    def send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, obj, code: int = 200) -> None:
+        self.send(code, json.dumps(obj).encode(), "application/json")
+
+    def file(self, path: Path) -> None:
+        if not path.is_file():
+            return self.json({"error": "not found"}, 404)
+        self.send(200, path.read_bytes(), "audio/wav")
+
+    def do_GET(self) -> None:
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        try:
+            if u.path == "/":
+                return self.send(200, (HERE / "workbench.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/api/state":
+                return self.json({"takes": [{k: v for k, v in t.items() if k != "path"} for t in takes()],
+                                  "worlds": [{**WORLD[w].SPEC.to_json(), "status": STATUS[w]} if w in WORLD else
+                                             {"id": w, "status": STATUS.get(w, "unknown")} for w in WORLDS],
+                                  "presets": presets(), "grids": list(take_prep.GRIDS),
+                                  "limits": {"min_s": take_prep.MIN_S, "max_s": take_prep.MAX_S}})
+            if u.path == "/api/take":
+                _, meta = preview(q.get("id", ""))
+                return self.json({**meta, "url": "/audio/take?id=" + q.get("id", "")})
+            if u.path == "/audio/take":
+                return self.file(preview(q.get("id", ""))[0])
+            m = re.fullmatch(r"/audio/(render|prepared)/([0-9a-f]{20})\.wav", u.path)
+            if m:
+                return self.file((RENDERS if m[1] == "render" else take_prep.OUT) / f"{m[2]}.wav")
+            return self.json({"error": "not found"}, 404)
+        except ValueError as e:
+            return self.json({"error": str(e)}, 400)
+        except Exception as e:
+            traceback.print_exc()
+            return self.json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    def do_POST(self) -> None:
+        u = urlparse(self.path)
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            n = -1
+        if n < 0:
+            return self.json({"error": "bad Content-Length"}, 400)
+        limit = MAX_UPLOAD if u.path == "/api/upload" else MAX_JSON
+        if n > limit:
+            return self.json({"error": "too large"}, 413)
+        body = self.rfile.read(n)
+        try:
+            if u.path == "/api/upload":
+                return self.json(save_upload(body, self.headers.get("X-Name", "take")))
+            req = json.loads(body or b"{}")
+            if not isinstance(req, dict):
+                raise ValueError("expected a JSON object")
+            if u.path == "/api/render":
+                return self.json(do_render(req))
+            if u.path == "/api/prepare":
+                with LOCK:
+                    wav, info = take_prep.prepare(take_path(str(req.get("take"))), prep_of(req.get("prep", {})))
+                return self.json({"info": info, "url": f"/audio/prepared/{wav.stem}.wav"})
+            if u.path == "/api/preset":
+                return self.json(save_preset(req))
+            if u.path == "/api/mark":
+                if req.get("verdict") not in ("yes", "close", "no", None):
+                    raise ValueError("verdict is yes, close, no or none")
+                log("mark", render=str(req.get("render", ""))[:40], verdict=req.get("verdict"), unique=bool(req.get("unique")))
+                return self.json({"ok": True})
+            if u.path == "/api/note":
+                log("note", text=str(req.get("text", ""))[:8000])
+                return self.json({"ok": True})
+            return self.json({"error": "not found"}, 404)
+        except ValueError as e:
+            return self.json({"error": str(e)}, 400)
+        except Exception as e:
+            traceback.print_exc()
+            return self.json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+
+def check_page() -> None:
+    """The page's script must parse: a page that does not plays nothing and looks fine."""
+    node = shutil.which("node")
+    if node is None:
+        print("node not found: the page's script was not syntax-checked")
+        return
+    page = (HERE / "workbench.html").read_text()
+    script = re.search(r"<script>(.*?)</script>", page, re.S)
+    tmp = OUT / "_check.js"
+    OUT.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(script.group(1) if script else "")
+    r = subprocess.run([node, "--check", str(tmp)], capture_output=True, text=True, check=False)
+    tmp.unlink()
+    if r.returncode != 0:
+        raise SystemExit("workbench.html's script does not parse:\n" + r.stderr)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--port", type=int, default=8790)
+    ap.add_argument("--no-warm", action="store_true", help="skip rendering each world once at start")
+    a = ap.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)  # its lines show as they happen, also when logged to a file
+    check_page()
+    if not world_api.BIN.exists():
+        print("building the analyser (cargo build --release -p takedown-cli)")
+        subprocess.run(["cargo", "build", "--release", "-p", "takedown-cli"], cwd=ROOT.parent, check=True)
+    load_worlds()
+    if a.no_warm:
+        for wid in WORLD:
+            STATUS[wid] = "ready"
+    else:
+        threading.Thread(target=warm, daemon=True).start()
+    log("start", port=a.port, worlds={w: STATUS[w] for w in WORLDS})
+    print(f"workbench at http://127.0.0.1:{a.port}")
+    Server(("127.0.0.1", a.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
