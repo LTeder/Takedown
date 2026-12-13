@@ -9,10 +9,13 @@ swing, events, roles before and after the backbeat split, the pattern and fill, 
 `--sketch-loop` adds the `loop.json` of an earlier `loop.py` run (which may have read an older
 analyser) as a third column.
 
+It also compares the hum: the notes, the key, and the bass plucks, the Rust bass against the
+sketch's own (over the sketch's loop) and against the sketch's bassline function run over the
+Rust loop's hits, which isolates the bass from any difference in the loop.
+
 `--pickle` writes the Rust-found loop as a `loop.Loop` that `formula_export.py` reads, with the
-bassline the sketches make from the take's hum over the Rust loop's kicks (`form.bassline`; hum
-notes and the bassline are not ported yet), so the Rust-found loop can be rendered by the Formula
-voice, or by any palette through `loop.py --from-loop`:
+Rust bassline, so the Rust-found loop can be rendered by the Formula voice, or by any palette
+through `loop.py --from-loop`:
 
     uv run python sketches/formula_export.py OUT.pkl --roll 2 --out DIR
     takedown render DIR/formula-2.json --voice formula --out DIR/rust-loop-2.wav --last-cycle
@@ -27,13 +30,10 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-import numpy as np
-
 import form
 import lens_fixture
 import loop as lp
 import precheck
-import render
 
 ROLES = ("kick", "snare", "hat")
 
@@ -52,6 +52,52 @@ def agreement(a: dict, b: dict) -> str:
     return f"{same} of {len(shared)} shared ({len(a) - len(shared)} only in Rust, {len(b) - len(shared)} only in the sketch)"
 
 
+def compare_hum(rust: dict, rl: dict, py: dict) -> None:
+    """Hum notes, key and bass, Rust against the sketch."""
+    sr, bars = rust["sr"], rl["bars"]
+    rh = rust["hum"]
+    pl = py["loops"][str(bars)]
+    pn = pl["hum_notes"]
+    rn = rh["notes"]
+    same = [i for i, (r, p) in enumerate(zip(rn, pn)) if (r[0], r[1]) == (p["start_s"], p["end_s"])]
+    dm = max((abs(r[2] - p["midi"]) for r, p in zip(rn, pn)), default=0.0)
+    db = max((abs(r[3] - p["brt"]) for r, p in zip(rn, pn)), default=0.0)
+    print(f"  hum notes  Rust {len(rn)}, sketch {len(pn)}; {len(same)} with the same start and end; "
+          f"largest difference {dm:.2e} semitones, {db:.2e} brightness")
+    for i, (r, p) in enumerate(zip(rn, pn)):
+        if i not in same:
+            print(f"    differs: Rust {r[0]:.3f} to {r[1]:.3f}, sketch {p['start_s']:.3f} to {p['end_s']:.3f}")
+    print(f"  key        Rust {rh['key']}, sketch {pl['key']}")
+    rb = rh["bass"]
+    pb = pl["bass"]
+    key_t = lambda b: (b["start"], b["end"], b["midi"])
+    sk = Counter(key_t(b) for b in pb)
+    print(f"  bass       Rust {len(rb)}, sketch (over its own loop) {len(pb)}; "
+          f"{sum((Counter(key_t(b) for b in rb) & sk).values())} identical in start, end and pitch")
+    # The sketch's bassline over the Rust loop's hits and hum notes as the sketch read them
+    hits = [lp.LoopHit(sample=h["sample"], src=h["src"], role=h["role"], vel=h["vel"], bright=h["bright"],
+                       dur=h["dur"], slot=h["slot"]) for h in rl["hits"]]
+    notes = [(p["start_s"], p["end_s"], p["midi"], p["brt"]) for p in pn]
+    if len(notes) >= 2:
+        root, scale = lp.best_key(notes)
+        over = form.bassline(notes, root, scale, hits, bars, 60.0 / rl["bpm"] / 4, sr)
+    else:
+        over = []
+    oo = [(b.start, b.end, b.midi) for b in over]
+    ro = [key_t(b) for b in rb]
+    print(f"  bass       sketch's bassline over the Rust loop: {len(over)} notes; Rust {len(rb)}; "
+          f"{'all identical' if oo == ro else f'{sum(a == b for a, b in zip(oo, ro))} of {max(len(oo), len(ro))} identical in order'}")
+    if oo != ro:
+        for a, b in zip(oo, ro):
+            if a != b:
+                print(f"    differs: sketch {a}, Rust {b}")
+                break
+    if over and len(over) == len(rb):
+        dv = max(abs(a.vel - b["vel"]) for a, b in zip(over, rb))
+        dr = max(abs(a.brt - b["brt"]) for a, b in zip(over, rb))
+        print(f"             largest difference {dv:.2e} velocity, {dr:.2e} brightness")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("wav", type=Path)
@@ -64,7 +110,6 @@ def main() -> None:
     rl = rust["loop"]
     with tempfile.TemporaryDirectory() as tmp:
         py = lens_fixture.lens(args.bin, args.wav, Path(tmp), (rl["bars"],))
-        fr, _ = precheck.analyze(args.bin, args.wav, Path(tmp))
     pw = py["window"]
 
     print(f"{args.wav.name}")
@@ -96,6 +141,7 @@ def main() -> None:
     for role in ROLES:
         for name, r, p in (("pattern", rl["pattern"], pat_p), ("fill", rl["fill"], fill_p)):
             print(f"    {name + ' ' + role:14s} {grid_text(r, role)} | {grid_text(p, role)}")
+    compare_hum(rust, rl, py)
     if args.sketch_loop:
         old = json.loads(args.sketch_loop.read_text())
         print(f"  earlier loop.py run ({args.sketch_loop}): {old['bpm']} BPM, swing {old['swing_16ths']}, "
@@ -107,16 +153,9 @@ def main() -> None:
         sr = rust["sr"]
         hits = [lp.LoopHit(sample=h["sample"], src=h["src"], role=h["role"], vel=h["vel"], bright=h["bright"],
                            dur=h["dur"], slot=h["slot"]) for h in rl["hits"]]
-        floor = float(np.percentile(fr["loudness_db"], render.FLOOR_PCT))
-        tonal = render.tonal_mask(fr, floor)
-        notes = lp.hum_notes(fr, tonal)
-        six = 60.0 / rl["bpm"] / 4
-        key = "none"
-        bass = []
-        if len(notes) >= 2:
-            root, scale = lp.best_key(notes)
-            key = f"{lp.NAMES[root]} {'major' if scale == lp.MAJOR else 'minor'}"
-            bass = form.bassline(notes, root, scale, hits, rl["bars"], six, sr)
+        key = rust["hum"]["key"]
+        bass = [lp.BassNote(start=b["start"], end=b["end"], midi=b["midi"], vel=b["vel"], brt=b["brt"])
+                for b in rust["hum"]["bass"]]
         loop = lp.Loop(sr=sr, n=rl["n"], bpm=rl["bpm"], swing=rl["swing"], key=key, hits=hits, bass=bass)
         args.pickle.parent.mkdir(parents=True, exist_ok=True)
         # The info `loop.py --from-loop` prints and pages, as `loop.extract` writes it.

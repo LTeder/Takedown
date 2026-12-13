@@ -14,7 +14,7 @@ but not the high bands' floors, so a quiet click is picked and then dropped
 for peaking under 18 dB above the floor; small bursts on the bed are dropped
 for being weak in both strength and rise. It runs `takedown analyze` on the take, then the lens of
 `render.py` and `loop.py` step by step, in the order `loop.extract` runs it,
-and writes each intermediate the Rust lens is compared with. The sketch's own
+and writes each intermediate the Rust lens is compared with, the hum's notes, key and bass among them. The sketch's own
 `loop.extract` is run too, and must agree with the step-by-step result.
 
 Needs `cargo build --release -p takedown-cli` first. The synthesis is pure
@@ -252,6 +252,7 @@ def lens(binary: Path, wav: Path, out: Path, bars_list: tuple[int, ...] = (4, 8,
     swing = float(np.clip((np.median(odd) if odd else 0.0) - (np.median(even) if even else 0.0), -0.1, 0.4))
 
     six = 60.0 / bpm / 4
+    notes = lp.hum_notes(fr, tonal)  # what `loop.extract` reads the hum as
     loops = {}
     for bars in bars_list:
         loop_hits = []
@@ -269,7 +270,13 @@ def lens(binary: Path, wav: Path, out: Path, bars_list: tuple[int, ...] = (4, 8,
         if not (abs(whole.bpm - bpm) < 1e-12 and abs(whole.swing - swing) < 1e-12
                 and [(h.sample, h.role, h.slot) for h in whole.hits] == [(h["sample"], h["role"], h["slot"]) for h in loop_hits]):
             raise SystemExit(f"the step-by-step lens disagrees with loop.extract at {bars} bars")
-        loops[str(bars)] = dict(n=int(round(bars * 16 * six * sr)), hits=loop_hits)
+        # the hum, the key and the bass of `loop.extract` itself, on the same evidence and the loop's kicks
+        loops[str(bars)] = dict(
+            n=int(round(bars * 16 * six * sr)), hits=loop_hits,
+            hum_notes=[dict(start_s=float(s), end_s=float(e), midi=float(m), brt=float(b)) for s, e, m, b in notes],
+            key=whole.key,
+            bass=[dict(start=int(b.start), end=int(b.end), midi=int(b.midi), vel=float(b.vel), brt=float(b.brt))
+                  for b in whole.bass])
 
     def slotted(ps):
         return [dict(slot=int(p["slot"]), dev=float(p["dev"]), sample=int(p["hit"]["sample"]), role=p["hit"]["role"])

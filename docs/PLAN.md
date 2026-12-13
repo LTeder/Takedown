@@ -72,7 +72,7 @@ Voice, Palette a backend plus its mangle chain and body preset                  
 ```
 
 ```
-take.wav -> evidence (built) -> lens (hits to loop built; hum and bass to come) -> ControlTrack
+take.wav -> evidence (built) -> lens (hits, loop, hum and bass built) -> ControlTrack
          -> voice (Formula built) -> WAV
          -> MPE serialiser (not built; milestone 4) -> .mid
 ```
@@ -86,7 +86,7 @@ Today the Rust lens finds hits, roles and the loop, but nothing in Rust joins it
 | `core` | built, frozen: time, ids, hits, `ControlTrack`, seeds, project, edits, migrations |
 | `evidence` | built: pitch, loudness, brightness, onsets relative to the floor, noise floor |
 | `render` | built: the contract, driver, offline worker, test kit |
-| `lens` | built: hits, roles, tempo, the loop ("Take to loop in Rust"); hum and bass come with "Hum to bass in Rust" |
+| `lens` | built: hits, roles, tempo, the loop ("Take to loop in Rust"), hum notes, key and bassline ("Hum to bass in Rust") |
 | `drums` | built: the Formula voice, bit-exact against its sketch, and a reader that turns a Python export into its `ControlTrack` (`formula/lens.rs`) |
 | `cli` | built: `takedown analyze`, `takedown render EXPORT.json --voice formula` |
 | `midi` | stub: one doc line; the MPE writer and parser are milestone 4 |

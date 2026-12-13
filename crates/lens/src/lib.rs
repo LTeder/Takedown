@@ -16,12 +16,17 @@
 //! - [`pattern`]: the 2-bar windows, pattern and fill, swing, and the loop's
 //!   hits on its own grid.
 //!
+//! - [`hum`]: the hum's notes, the key they sit in and snapping to it.
+//! - [`bass`]: the bassline, plucks on the loop's kicks and the hum's note
+//!   changes.
+//!
 //! [`take_hits`] runs the first two over a whole take; [`find_loop`] the
-//! rest. Hum notes, the key and the bassline, when they are ported ("Hum to
-//! bass in Rust" in `docs/PLAN.md`), will read
-//! [`TakeHits::frames`], [`TakeHits::tonal`] and the loop's kicks.
+//! next two; [`bassline`] reads [`TakeHits::frames`], [`TakeHits::tonal`] and
+//! the loop's kicks.
 
+pub mod bass;
 pub mod events;
+pub mod hum;
 pub mod pattern;
 pub mod roles;
 pub mod stats;
@@ -33,7 +38,9 @@ use takedown_evidence::Analysis;
 use takedown_evidence::decode::{DecodeParams, decode};
 use takedown_evidence::onset::{PickParams, pick};
 
+pub use bass::{Bass, BassNote, bassline};
 pub use events::{Event, Kind};
+pub use hum::{HumNote, Key, best_key, hum_notes, snap};
 pub use pattern::{LoopHit, Slotted};
 pub use roles::{Hit, Role, Split};
 

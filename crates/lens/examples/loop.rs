@@ -5,9 +5,10 @@
 //! ```
 //!
 //! Prints the hit count by role, the beat region, tempo, swing, the snare and
-//! hat split, and the pattern and fill as grids (the same layout as
-//! `research/sketches/loop.py`'s `loop.json`). `--json` writes the take's
-//! events and the loop for `research/sketches/lens_compare.py`, which compares
+//! hat split, the pattern and fill as grids (the same layout as
+//! `research/sketches/loop.py`'s `loop.json`), and the hum's key, notes and
+//! the bass plucks over the loop. `--json` writes the take's events, the loop
+//! and the bass for `research/sketches/lens_compare.py`, which compares
 //! them with the sketches' lens and can render the loop through Formula. This
 //! is a measuring tool until `takedown render take.wav` exists.
 
@@ -18,7 +19,7 @@ use serde::Serialize;
 use takedown_core::project::json;
 use takedown_evidence::analyze;
 use takedown_lens::{
-    Kind, Loop, LoopSettings, Role, Slotted, Split, TakeHits, find_loop, take_hits,
+    Bass, Kind, Loop, LoopSettings, Role, Slotted, Split, TakeHits, bassline, find_loop, take_hits,
 };
 
 const USAGE: &str = "usage: loop TAKE.wav [--bars 4|8|16] [--json LOOP.json]";
@@ -55,9 +56,11 @@ fn run() -> Result<(), String> {
     let a = analyze(&x, sr);
     let take = take_hits(&a, &x);
     let l = find_loop(&take, &x, LoopSettings { bars }).map_err(|e| e.to_string())?;
+    let bass = bassline(&take, &l);
     report(&input, &take, &l, x.len());
+    report_bass(&l, &bass);
     if let Some(path) = out {
-        let doc = Doc::new(&take, &l);
+        let doc = Doc::new(&take, &l, &bass);
         let mut bytes = json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
         bytes.push(b'\n');
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -119,6 +122,36 @@ fn report(input: &std::path::Path, take: &TakeHits, l: &Loop, n: usize) {
     }
 }
 
+fn key_name(b: &Bass) -> String {
+    b.key.map_or_else(|| "none".into(), |k| k.to_string())
+}
+
+fn report_bass(l: &Loop, b: &Bass) {
+    let sr = f64::from(l.sample_rate);
+    println!(
+        "hum: {} notes, key {}; {} bass plucks",
+        b.notes.len(),
+        key_name(b),
+        b.plucks.len()
+    );
+    for n in &b.notes {
+        println!(
+            "  note {:7.3} to {:7.3} s  midi {:6.2}  brightness {:.3}",
+            n.start_s, n.end_s, n.midi, n.brt
+        );
+    }
+    for p in &b.plucks {
+        println!(
+            "  pluck {:7.3} to {:7.3} s  midi {:3}  vel {:.2}  brightness {:.3}",
+            p.start as f64 / sr,
+            p.end as f64 / sr,
+            p.midi,
+            p.vel,
+            p.brt
+        );
+    }
+}
+
 fn split_note(s: Split) -> String {
     match s {
         Split::TooFew => "too few hits to split".into(),
@@ -159,6 +192,25 @@ struct Doc {
     events: Vec<DocEvent>,
     #[serde(rename = "loop")]
     loop_: DocLoop,
+    /// The hum's notes, the key ("none" under 2 notes) and the bass plucks.
+    hum: DocHum,
+}
+
+#[derive(Serialize)]
+struct DocHum {
+    key: String,
+    /// (start s, end s, midi, brightness).
+    notes: Vec<(f64, f64, f64, f64)>,
+    bass: Vec<DocBass>,
+}
+
+#[derive(Serialize)]
+struct DocBass {
+    start: u64,
+    end: u64,
+    midi: i32,
+    vel: f64,
+    brt: f64,
 }
 
 #[derive(Serialize)]
@@ -199,7 +251,7 @@ struct DocHit {
 }
 
 impl Doc {
-    fn new(take: &TakeHits, l: &Loop) -> Self {
+    fn new(take: &TakeHits, l: &Loop, bass: &Bass) -> Self {
         let mut role_of = take.hits.iter().map(|h| (h.sample, h.role.name()));
         let events = take
             .events
@@ -232,6 +284,25 @@ impl Doc {
             sr: take.sample_rate,
             floor_db: take.frames.floor_db,
             events,
+            hum: DocHum {
+                key: key_name(bass),
+                notes: bass
+                    .notes
+                    .iter()
+                    .map(|n| (n.start_s, n.end_s, n.midi, n.brt))
+                    .collect(),
+                bass: bass
+                    .plucks
+                    .iter()
+                    .map(|p| DocBass {
+                        start: p.start,
+                        end: p.end,
+                        midi: p.midi,
+                        vel: p.vel,
+                        brt: p.brt,
+                    })
+                    .collect(),
+            },
             loop_: DocLoop {
                 bars: l.bars,
                 n: l.n,
