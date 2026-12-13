@@ -19,7 +19,8 @@ import math
 import multiprocessing as mp
 import sys
 import time
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +31,9 @@ from scipy.io import wavfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import precheck  # noqa: E402
-import render  # noqa: E402
+import render as rnd  # noqa: E402
+import world_api  # noqa: E402
+from world_api import Knob, WorldSpec  # noqa: E402
 
 ROOT = HERE.parent.parent
 BIN = ROOT / "target" / "release" / "takedown"
@@ -325,9 +328,9 @@ class Controls:
 
 
 def prepare(wav: Path) -> Controls:
-    sr, x = render.read_mono(wav)
+    sr, x = rnd.read_mono(wav)
     SCRATCH.mkdir(parents=True, exist_ok=True)
-    fr, picked = precheck.analyze(BIN, wav, SCRATCH)
+    fr, picked = world_api.analysis(wav)
     g = math.gcd(FS, sr)
     xf = signal.resample_poly(x, FS // g, sr // g)
     xf = xf / (np.percentile(np.abs(xf), 99.5) + 1e-9)
@@ -335,9 +338,11 @@ def prepare(wav: Path) -> Controls:
     loud = fr["loudness_db"]
     lo, hi = np.percentile(loud, 5), np.percentile(loud, 98)
     e = np.clip((loud - lo) / max(hi - lo, 6.0), 0, 1)
-    cent = np.clip(fr["centroid_hz"], 200, 8000)
+    cent = np.clip(np.nan_to_num(fr["centroid_hz"], nan=200.0), 200, 8000)  # frames with no sound have no centroid
     br = np.clip((np.log2(cent) - np.log2(300)) / (np.log2(6000) - np.log2(300)), 0, 1)
-    cpp = fr["cpp_db"]
+    cpp = np.array(fr["cpp_db"], dtype=float)
+    good = np.isfinite(cpp)
+    cpp[~good] = cpp[good].min() if good.any() else 0.0  # silent frames count as least breathy
     c10, c90 = np.percentile(cpp, 10), np.percentile(cpp, 90)
     breath = 1.0 - np.clip((cpp - c10) / max(c90 - c10, 1.0), 0, 1)
     br = onepole(br, 0.03, FRAME_HZ)
@@ -407,7 +412,8 @@ class Setting:
     obst: tuple = ("none", "none", "none", "none")
     B: float = 0.003
     tuning: str = "harmonic"
-    pitch: str = "hum"
+    melody: float = 1.0  # how much of his melody the strings follow (1 = all, 0.5 = half the intervals, -1 = upside down)
+    octave: float = 0.0  # register shift, in octaves
     tm: float = 0.012
     gb: float = 0.8
     pm: float = 0.5
@@ -418,6 +424,8 @@ class Setting:
     body: float = 0.35
     strike: float = 1.0
     vgain: float = 0.11
+    bright: float = 1.0  # damper brightness scale
+    buzz: float = 0.0  # extra obstacle rattle
 
 
 SETTINGS = {
@@ -430,17 +438,20 @@ SETTINGS = {
         B=0.0, tuning="fifths", tm=0.004, pm=2.0, loss=0.9990, sym_mix=1.0),
     "sitar": Setting(
         "sitar-buzz-half-scale", "a buzzing jawari wire; his melodies squeezed to half their intervals so they go microtonal",
-        w=(0.7, 0.0, 1.0), obst=("jawari", "jawari", "none", "bolt"), B=0.008, tuning="quartal", pitch="half", tm=0.01,
+        w=(0.7, 0.0, 1.0), obst=("jawari", "jawari", "none", "bolt"), B=0.008, tuning="quartal", melody=0.5, tm=0.01,
         gb=0.8, loss=0.9990, strike=1.4),
     "bass": Setting(
         "giant-bass-wire", "an unplayable string a metre too long, an octave down, bell-stiff, a bolt rattling against it",
         ratios=(1.0, 1.003, 1.0, 0.5), w=(1.0, 0.0, 0.8), obst=("bolt", "none", "none", "coin"), B=0.04,
-        tuning="stretched", pitch="down", tm=0.04, gb=1.1, loss=0.9993, sym_gain=1.3),
+        tuning="stretched", octave=-1.0, tm=0.04, gb=1.1, loss=0.9993, sym_gain=1.3),
     "prepared": Setting(
         "prepared-wire-inverted", "a struck prepared wire with his contour turned upside down: up where he went down",
         types=(2, 2, 0, 2), ratios=(1.0, 2.0, 1.0, 1.5), w=(0.5, 0.0, 1.0), obst=("coin", "rubber", "bolt", "coin"),
-        B=0.02, tuning="fifths", pitch="inverted", tm=0.02, loss=0.9986, strike=1.6),
+        B=0.02, tuning="fifths", melody=-1.0, tm=0.02, loss=0.9986, strike=1.6),
 }
+
+NAMES = {k: v.name for k, v in SETTINGS.items()}
+KEYS = {v: k for k, v in NAMES.items()}
 
 
 def sym_ratios(kind: str) -> np.ndarray:
@@ -466,11 +477,16 @@ def build_params(s: Setting, seed: int):
         P[i, P_TYPE] = s.types[i]
         P[i, P_RATIO] = s.ratios[i]
         P[i, P_POS] = (0.12, 0.17, 0.0, 0.1)[i]
-        P[i, P_FC0] = 1600.0
+        P[i, P_FC0] = 1600.0 * s.bright
         P[i, P_FCS] = 2.6
         P[i, P_AD] = ad
         P[i, P_EXCG] = (0.35, 0.3, 0.0, 1.0)[i] * s.strike
         gap, K, E, pos = OBST[s.obst[i]]
+        if s.buzz > 0.0:
+            if K > 0.0:
+                K, gap = K * (1.0 + 2.0 * s.buzz), gap * (1.0 - 0.5 * s.buzz)
+            else:
+                K, gap, E, pos = 40.0 * s.buzz, 0.012, 0.3, 0.05
         P[i, P_OBK], P[i, P_OBGAP], P[i, P_OBE], P[i, P_OBPOS] = K, gap, E, pos
     rat = sym_ratios(s.tuning)
     for j in range(NSYM):
@@ -478,7 +494,7 @@ def build_params(s: Setting, seed: int):
         P[i, P_TYPE] = 3
         P[i, P_RATIO] = rat[j]
         P[i, P_G] = 0.9996
-        P[i, P_FC0] = 1100.0
+        P[i, P_FC0] = 1100.0 * s.bright
         P[i, P_FCS] = 1.4
         P[i, P_AD] = ad
         P[i, P_BW] = 0.55 * s.sym_gain
@@ -489,14 +505,13 @@ def build_params(s: Setting, seed: int):
 
 def build_ctrl(s: Setting, ctl: Controls) -> np.ndarray:
     d, p = ctl.drone, ctl.p_log2
-    if s.pitch == "hum":
+    if s.melody == 1.0:
         m = p
-    elif s.pitch == "down":
-        m = p - 1.0
-    elif s.pitch == "half":
-        m = d + 0.5 * (p - d)
-    else:  # inverted contour
+    elif s.melody == -1.0:
         m = 2 * d - p
+    else:
+        m = d + s.melody * (p - d)
+    m = m + s.octave
     m = np.clip(m, math.log2(32), math.log2(900))
     n = len(m)
     win = min(401, n - (1 - n % 2))
@@ -531,10 +546,48 @@ def body_filter(y: np.ndarray, gain: float) -> np.ndarray:
 # ------------------------------------------------------------------- rendering
 
 
-def render_one(job):
-    key, ex_name, ctl, seed = job
-    s = SETTINGS[key]
-    t = time.time()
+SPEC = WorldSpec(
+    id="strings",
+    name="Strings",
+    about="Sixteen strings, four played and twelve ringing in sympathy, bowed by your hum, struck by your hits and buzzing against bolts and coins.",
+    knobs=(
+        Knob("base", "Instrument", "Which instrument the strings are; the other knobs reshape it.", kind="choice",
+             choices=tuple(NAMES[k] for k in ("cello", "reed", "sitar", "bass", "prepared")), default="cello-at-the-edge"),
+        Knob("bow", "Bow", "How hard your hum drives the strings. Low is mostly hit and left to ring; high is a forced, rough bow.",
+             lo=0.15, hi=2.5, default=1.0),
+        Knob("strike", "Hits", "How loudly your mouth hits strike the strings. Zero leaves only the hum.", lo=0.0, hi=3.0, default=1.0),
+        Knob("halo", "Sympathy", "How much the idle strings ring along. Low is dry and close; high is a wash of resonance.",
+             lo=0.0, hi=3.0, default=1.0),
+        Knob("reed", "Breath tone", "How much a blown, reedy voice joins the strings. Zero is strings only.", lo=0.0, hi=1.5, default=0.15),
+        Knob("bright", "Brightness", "How bright the strings sound. Low is a muffled, woody tone; high is wiry and glassy.",
+             lo=0.3, hi=3.0, default=1.0),
+        Knob("buzz", "Buzz", "Extra rattle: bolts and coins pressed against the strings. Zero adds none beyond the instrument's own.",
+             lo=0.0, hi=1.0, default=0.0),
+        Knob("melody", "Melody size", "How far the strings follow your melody. Half squeezes it microtonal; below zero turns it upside down.",
+             lo=-1.0, hi=2.0, default=1.0),
+        Knob("octave", "Register", "Shifts every string up or down, in octaves. Low is a huge slack wire.", lo=-1.5, hi=1.0, default=0.0, unit="oct"),
+    ),
+    starts={
+        NAMES[k]: {"base": NAMES[k], "bow": 1.0, "strike": 1.0, "halo": 1.0, "reed": SETTINGS[k].w[1], "bright": 1.0, "buzz": 0.0,
+                   "melody": SETTINGS[k].melody, "octave": SETTINGS[k].octave}
+        for k in SETTINGS
+    },
+)
+
+
+SEED_BASE = 7  # the command line's seed; render seed 0 is this one
+
+
+def knob_setting(knobs) -> Setting:
+    """The named setting under the knobs: the base supplies everything the knobs do not."""
+    s = SETTINGS[KEYS[knobs["base"]]]
+    return replace(
+        s, w=(s.w[0] * knobs["bow"], knobs["reed"], s.w[2] * knobs["strike"]), strike=s.strike * knobs["strike"],
+        sym_mix=s.sym_mix * knobs["halo"], bright=knobs["bright"],
+        buzz=knobs["buzz"], melody=knobs["melody"], octave=knobs["octave"])
+
+
+def render_core(ctl: Controls, s: Setting, seed) -> tuple[np.ndarray, float]:
     P, S = build_params(s, seed)
     C = build_ctrl(s, ctl)
     both = string_kernel(ctl.vbow * s.vgain, ctl.exc, C, P, S, float(FS))
@@ -548,8 +601,36 @@ def render_one(job):
     sd = np.std(y) + 1e-12
     y = np.tanh(y / (4 * sd)) * 4 * sd  # soft limiter closes the chain
     y = body_filter(y, s.body)
-    y48 = signal.resample_poly(y, 1, OVER)
-    return key, ex_name, y48, time.time() - t, sym_db
+    return signal.resample_poly(y, 1, OVER), float(sym_db)
+
+
+_CONTROLS: dict[str, Controls] = {}
+LAST_SYM_DB = [0.0]  # the sympathetic bank's level in the latest render, for the notes
+
+
+def controls(wav: Path) -> Controls:
+    """The take's controls, prepared once per process per file content."""
+    k = world_api.file_key(wav)
+    if k not in _CONTROLS:
+        if len(_CONTROLS) >= 4:
+            _CONTROLS.pop(next(iter(_CONTROLS)))
+        _CONTROLS[k] = prepare(wav)
+    return _CONTROLS[k]
+
+
+def render(wav: Path, knobs: Mapping[str, float | str], seed: int = 0) -> tuple[np.ndarray, int]:
+    """The strings play the take: unlevelled mono audio at 48 kHz. Seed 0 is the command line's draw of the sympathetic strings."""
+    k = SPEC.check(knobs)
+    rs = SEED_BASE + seed if isinstance(seed, int) else list(seed)
+    y, LAST_SYM_DB[0] = render_core(controls(wav), knob_setting(k), rs)
+    return y, SR
+
+
+def render_job(job):
+    key, ex_name, wav = job
+    t = time.time()
+    y, _ = render(wav, SPEC.start(NAMES[key]), 0)  # every render the command line writes goes through render()
+    return key, ex_name, y, time.time() - t, LAST_SYM_DB[0]
 
 
 def spectral_share(y: np.ndarray, sr: int) -> float:
@@ -604,29 +685,35 @@ def main():
         print(kind, ctls[kind].info, flush=True)
         if quick:
             ctls[kind] = trim(ctls[kind], 6)
-    longc = None
     if not quick:
-        sr_, xx = render.read_mono(GOLD / "takedown1.wav")
+        sr_, xx = rnd.read_mono(GOLD / "takedown1.wav")
         cut = SCRATCH / "takedown1-28-118.wav"
         wavfile.write(cut, sr_, (np.clip(xx[28 * sr_ : 118 * sr_], -1, 1) * 32767).astype(np.int16))
-        longc = prepare(cut)
-        print("long", longc.info, flush=True)
-    jobs = [(key, kind, ctls[kind], 7) for kind, _ in EXCERPTS for key in PLAN[kind]]
-    if longc is not None:
-        jobs.append(("cello", "long-hum-evolves", longc, 7))
-    jobs.sort(key=lambda j: -j[2].dur)
+    if quick:  # a short stability check: not written, so it renders the trimmed controls directly
+        jobs = [(key, kind, ctls[kind]) for kind, _ in EXCERPTS for key in PLAN[kind]]
+    else:
+        jobs = [(key, kind, MAT / f"{stem}.wav") for kind, stem in EXCERPTS for key in PLAN[kind]]
+        jobs.append(("cello", "long-hum-evolves", cut))
     ctx = mp.get_context("spawn")
     results = {}
-    with ctx.Pool(4) as pool:
-        for key, kind, y, dt, sdb in pool.imap_unordered(render_one, jobs):
-            results[(kind, key)] = (y, dt, sdb)
-            print(f"  rendered {kind}/{key}: {dt:.1f}s, sympathetic bank {sdb:+.1f} dB re played strings", flush=True)
+    if quick:
+        for key, kind, ctl in jobs:
+            t = time.time()
+            y, sdb = render_core(ctl, knob_setting(SPEC.start(NAMES[key])), SEED_BASE)
+            results[(kind, key)] = (y, time.time() - t, sdb)
+            print(f"  rendered {kind}/{key}", flush=True)
+    else:
+        jobs.sort(key=lambda j: -len(j[2].read_bytes()))
+        with ctx.Pool(4) as pool:
+            for key, kind, y, dt, sdb in pool.imap_unordered(render_job, jobs):
+                results[(kind, key)] = (y, dt, sdb)
+                print(f"  rendered {kind}/{key}: {dt:.1f}s, sympathetic bank {sdb:+.1f} dB re played strings", flush=True)
     report, tonal = [], {}
     for (kind, key), (y, dt, sdb) in sorted(results.items()):
         s = SETTINGS[key]
         nan = bool(np.isnan(y).any())
         y = np.nan_to_num(y)
-        z, gain = render.for_listening(y.copy(), SR)
+        z, gain = rnd.for_listening(y.copy(), SR)
         fname = f"{kind}__{s.name}.wav"
         if not quick:
             write_wav(OUT / fname, z)
@@ -634,7 +721,7 @@ def main():
         pk = float(np.max(np.abs(z)))
         share = spectral_share(z, SR)
         sil = float(np.mean(np.abs(z) < 1e-4))
-        lufs = render.lufs(z, SR)
+        lufs = rnd.lufs(z, SR)
         report.append((kind, key, fname, dt, pk, share, lufs, nan, sil, len(z) / SR, sdb))
         print(f"{fname}: {len(z)/SR:.0f}s render {dt:.1f}s peak {pk:.3f} lufs {lufs:.1f} >8k share {share*100:.3f}% nan {nan} silent {sil*100:.1f}%", flush=True)
     dist_lines = []

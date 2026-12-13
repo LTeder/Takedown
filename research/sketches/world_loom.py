@@ -37,6 +37,7 @@ from scipy.io import wavfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import world_api  # noqa: E402
 
 ROOT = HERE.parent
 BIN = ROOT.parent / "target" / "release" / "takedown"
@@ -44,7 +45,6 @@ MATERIAL = ROOT / "out/sketches/worlds/_material"
 OUT = ROOT / "out/sketches/worlds/loom"
 PNG = OUT / "_png"
 WORK = OUT / "_work"
-EVCACHE = WORK / "loom-ev"
 GOLDEN = ROOT / "data/golden"
 
 SR = 48000
@@ -77,6 +77,7 @@ BASE = dict(
     s_lo=0.3, s_hi=1.0, drive_lo=1.0, drive_hi=3.0, damp=3.0,
     exc="raw", egain=1.0, noise_amt=0.3, hit_gain=4.0, hit_drop=2.0, boost=0.35,
     band_map=[0, 1, 2, 3, 0, 1, 2, 3], vca=0.6,
+    bright_pitch=0.0, hit_pitch=0.0, width=1.0,  # pitch from brightness and from the hits (semitones span), chord width (1 = the ratio family as is)
 )
 
 _NAMED = {
@@ -142,21 +143,20 @@ def draw_setting(seed: int) -> dict:
 # ------------------------------------------------------------------ evidence
 
 
-def evidence(wav: Path) -> tuple[dict, np.ndarray]:
-    import precheck
+_EV: dict = {}
 
-    EVCACHE.mkdir(parents=True, exist_ok=True)
-    npz = EVCACHE / f"{wav.stem}.npz"
-    keys = ("time_s", "f0_hz", "voiced", "voiced_p", "loudness_db", "centroid_hz", "cpp_db")
-    if npz.exists():
-        z = np.load(npz)
-        on = np.zeros(len(z["on_t"]), dtype=[("time_s", float)])
-        on["time_s"] = z["on_t"]
-        return {k: z[k] for k in keys}, on
-    fr, on = precheck.analyze(BIN, wav, EVCACHE)  # the parent fills this once, before the workers start
-    ev = {k: np.asarray(fr[k], float) for k in keys}
-    np.savez(npz, on_t=np.asarray(on["time_s"], float), **ev)
-    return ev, np.asarray(on)
+
+def evidence(wav: Path) -> tuple[dict, np.ndarray]:
+    """The take's evidence curves and picked onsets, from `takedown analyze` (cached by content in world_api)."""
+    key = world_api.file_key(wav)
+    if key not in _EV:
+        fr, on = world_api.analysis(wav)
+        keys = ("time_s", "f0_hz", "voiced", "voiced_p", "loudness_db", "centroid_hz", "cpp_db")
+        t_on = np.zeros(len(on), dtype=[("time_s", float)])
+        t_on["time_s"] = np.asarray(on["time_s"], float) if len(on) else []
+        _EV.clear()
+        _EV[key] = ({k: np.asarray(fr[k], float) for k in keys}, t_on)
+    return _EV[key]
 
 
 def key_of(ev: dict) -> tuple[float, str]:
@@ -232,6 +232,16 @@ def build_controls(ev: dict, onsets: np.ndarray, x96: np.ndarray, s: dict, shift
     t_use = np.zeros(0) if shift_s < 0 else ((t_on + shift_s) % dur if shift_s else t_on)  # the control moves only the onset-derived structure
     order = np.argsort(t_use)
     t_use, rank = t_use[order], rank[order]
+    if s["bright_pitch"] > 0:  # pitch from the take's brightness: a dark moment sinks, a bright one lifts, with no hum needed
+        lb = np.log2(np.clip(ev["centroid_hz"], 150, 9000))
+        b10, b90 = np.percentile(lb, [10, 90])
+        bn = smooth(np.clip((lb - b10) / max(b90 - b10, 0.5), 0, 1), 60.0)
+        lfh = lfh + (bn - 0.5) * s["bright_pitch"] / 12 * ln2
+    if s["hit_pitch"] > 0 and len(t_use):  # pitch from the hits: each hit moves the chord to a place set by how bright it is, until the next
+        hold = np.zeros(len(tf))
+        for t, pos in zip(t_use, rank):
+            hold[np.searchsorted(tf, t):] = pos - 0.5
+        lfh = lfh + smooth(hold, 80.0) * s["hit_pitch"] / 12 * ln2
 
     drop = np.zeros(ng)
     boost = np.zeros(ng)
@@ -324,6 +334,8 @@ def topology_matrix(name: str, n: int) -> np.ndarray:
 def ratio_list(s: dict, third: str, rng: np.random.Generator) -> np.ndarray:
     t = 1.2 if third == "minor" else 1.25
     r = np.array([{"t": t, "2t": 2 * t}[v] if isinstance(v, str) else v for v in RATIOS[s["ratios"]][: s["n"]]], float)
+    if s["width"] != 1.0:
+        r = np.exp(np.log(r) * s["width"])
     cents = rng.uniform(-1, 1, len(r)) * s["detune"]
     return np.sort(r * 2 ** (cents / 1200))
 
@@ -491,14 +503,26 @@ def run_net(bands, nbands, inj, ctrl, ratios, nlk, band_map, C, par, out, gtrace
         out[n] = o
 
 
-def synth(wav: Path, s: dict, seed: int, shift_s: float = 0.0) -> dict:
+_TAKE: dict = {}
+
+
+def take_audio(wav: Path) -> tuple[np.ndarray, np.ndarray]:
+    """The take at 48 kHz and at the oversampled rate, cached by content so a knob move does not redo it."""
     import render as R
 
-    sr, x = R.read_mono(wav)
-    if sr != SR:
-        x = signal.resample_poly(x, SR, sr)
+    key = world_api.file_key(wav)
+    if key not in _TAKE:
+        sr, x = R.read_mono(wav)
+        if sr != SR:
+            x = signal.resample_poly(x, SR, sr)
+        _TAKE.clear()
+        _TAKE[key] = (x, signal.resample_poly(x, OVER, 1))
+    return _TAKE[key]
+
+
+def synth(wav: Path, s: dict, seed: int, shift_s: float = 0.0) -> dict:
+    x, x96 = take_audio(wav)
     ev, on = evidence(wav)
-    x96 = signal.resample_poly(x, OVER, 1)
     ctl = build_controls(ev, on, x96, s, shift_s, seed)
     bands, nb = exciter_bands(x96, ev, s, seed)
     ratios = ratio_list(s, ctl["key"][1], np.random.default_rng(seed + 77))
@@ -518,6 +542,71 @@ def synth(wav: Path, s: dict, seed: int, shift_s: float = 0.0) -> dict:
     sos = signal.butter(6, 9500, "low", fs=SRI, output="sos")  # roll off above 9 kHz, then down to 48 kHz
     y = np.nan_to_num(signal.sosfilt(sos, out)[::OVER])
     return dict(y=y, take=x, secs=el, keep=float(stat[1] / max(stat[0], 1)), gtrace=gtrace, key=ctl["key"], n_hits=ctl["n_hits"], N=N)
+
+
+# ------------------------------------------------------------------ knobs
+
+WEBS = tuple(NAMED)
+
+
+def _k(id, label, help, lo, hi, default, **kw):
+    return world_api.Knob(id=id, label=label, help=help, lo=lo, hi=hi, default=default, **kw)
+
+
+KNOBS = (
+    world_api.Knob(
+        id="base", label="Web", kind="choice", choices=WEBS, default="pitched-choke",
+        help="The starting character of the web. It sets everything the knobs below do not touch: how the strings are tuned, joined and pushed.",
+    ),
+    _k("howl", "Edge of howl", "Low: every note rings and dies away. High: the web holds a note on its own and snarls.", 0.88, 1.05, 0.93),
+    _k("tone", "Dark to bright", "Low: muffled and woolly. High: glassy, with the top end ringing on.", 0.3, 3.0, 1.0),
+    _k("metal", "Stiffness", "Low: a soft plucked-string tuning. High: the stiff, clanking tuning of struck metal.", 0.0, 0.95, 0.55),
+    _k("grit", "Grit", "Low: clean and round. High: pushed hard until it folds, buzzes and spits.", 0.3, 2.5, 1.0),
+    _k("width", "Chord width", "Low: the strings crowd into a tight cluster. High: they spread wide apart, from deep sub to high shimmer.", 0.5, 1.5, 1.0),
+    _k("steer", "Brightness steers pitch", "Off: the chord stays where the hum puts it. Up: bright moments lift the whole chord and dull ones sink it, so even breath makes a melody (value is the span in semitones).", 0.0, 24.0, 0.0, unit="st"),
+    _k("retune", "Hits retune the chord", "Off: the chord stays put. Up: each hit moves the chord to a new place, higher for bright hits and lower for dark ones, until the next hit (value is the span in semitones).", 0.0, 24.0, 0.0, unit="st"),
+    _k("links", "Cross-talk", "Low: each string rings on its own. High: the strings feed one another and the whole web moves and howls as one.", 0.2, 2.5, 1.0),
+)
+
+
+def _starts() -> dict:
+    out = {}
+    for nm, s in NAMED.items():
+        out[nm] = dict(base=nm, howl=s["gstar"], tone=1.0, metal=s["stiff"], grit=1.0, width=1.0, steer=0.0, retune=0.0, links=1.0)
+    return out
+
+
+SPEC = world_api.WorldSpec(
+    id="loom", name="Feedback web",
+    about="A web of ringing strings tuned to your hum and held right at the edge of howling, so the voice plucks, bows and chokes it.",
+    knobs=KNOBS, starts=_starts(),
+)
+
+
+def settings_of(knobs, seed: int = 0) -> tuple[dict, int]:
+    """The internal setting dict and random seed for a set of knob values. Seed 0 is the command line's seed for that web."""
+    k = SPEC.check(knobs)
+    s = dict(NAMED[k["base"]])
+    s["gstar"] = k["howl"]
+    s["damp"] = s["damp"] * k["tone"]
+    s["stiff"] = k["metal"]
+    s["drive_lo"] = s["drive_lo"] * k["grit"]
+    s["drive_hi"] = s["drive_hi"] * k["grit"]
+    s["coupling"] = s["coupling"] * k["links"]
+    s["width"] = k["width"]
+    s["bright_pitch"] = k["steer"]
+    s["hit_pitch"] = k["retune"]
+    return s, WEBS.index(k["base"]) + 1000 * int(seed)
+
+
+def render_full(wav: Path, knobs, seed: int = 0, shift_s: float = 0.0) -> dict:
+    s, iseed = settings_of(knobs, seed)
+    return synth(Path(wav), s, iseed, shift_s)
+
+
+def render(wav: Path, knobs, seed: int = 0) -> tuple[np.ndarray, int]:
+    """The web on a prepared take, as world_api describes: mono float at 48 kHz, unlevelled. Seed 0 is the command line's render."""
+    return render_full(wav, knobs, seed)["y"], SR
 
 
 # ------------------------------------------------------------------ measures
@@ -552,7 +641,10 @@ def job(args: tuple) -> dict:
     import render as R
 
     path, name, s, seed, shift, dest = args
-    r = synth(Path(path), s, seed, shift)
+    if isinstance(s, str):  # a named web: the same call the workbench makes
+        r = render_full(Path(path), SPEC.start(s), 0, shift)
+    else:
+        r = synth(Path(path), s, seed, shift)
     y, gain = R.for_listening(r["y"].copy(), SR)
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -599,7 +691,7 @@ def main() -> None:
     for stem, kind in excerpts:
         wav = MATERIAL / f"{stem}.wav"
         for i, nm in enumerate(names):
-            jobs.append((str(wav), nm, NAMED[nm], i, 0.0, OUT / stem / f"{nm}.wav"))
+            jobs.append((str(wav), nm, nm, i, 0.0, OUT / stem / f"{nm}.wav"))
         if not a.quick and not a.no_draws:
             for d in range(6):
                 jobs.append((str(wav), f"draw{d + 1}", draw_setting(d), 50 + d, 0.0, OUT / stem / "draws" / f"draw{d + 1}.wav"))
@@ -609,11 +701,11 @@ def main() -> None:
         for k, (stem, kind) in enumerate(excerpts):
             wav = MATERIAL / f"{stem}.wav"
             shift = float(np.random.default_rng(900 + k).uniform(0.7, 2.3))
-            jobs.append((str(wav), ctrl_name + "+shuffled", NAMED[ctrl_name], names.index(ctrl_name), shift, OUT / stem / "controls" / f"{ctrl_name}-shuffled.wav"))
-            jobs.append((str(wav), ctrl_name + "+no-onsets", NAMED[ctrl_name], names.index(ctrl_name), -1.0, OUT / stem / "controls" / f"{ctrl_name}-no-onsets.wav"))
+            jobs.append((str(wav), ctrl_name + "+shuffled", ctrl_name, names.index(ctrl_name), shift, OUT / stem / "controls" / f"{ctrl_name}-shuffled.wav"))
+            jobs.append((str(wav), ctrl_name + "+no-onsets", ctrl_name, names.index(ctrl_name), -1.0, OUT / stem / "controls" / f"{ctrl_name}-no-onsets.wav"))
         long_src = cut_long(GOLDEN / "takedown1.wav", 20, 110, WORK / "loom-long" / "takedown1-20-110.wav")
         evidence(long_src)
-        jobs.append((str(long_src), "bowed-wall-long", NAMED["bowed-wall"], 1, 0.0, OUT / "long-takedown1-20-110-bowed-wall.wav"))
+        jobs.append((str(long_src), "bowed-wall-long", "bowed-wall", 1, 0.0, OUT / "long-takedown1-20-110-bowed-wall.wav"))
     print(f"{len(jobs)} renders", flush=True)
     res = []
     with ProcessPoolExecutor(a.workers) as ex:

@@ -44,7 +44,8 @@ from scipy.special import jn_zeros, jv
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import render  # noqa: E402  (read_mono, lufs)
+import render as audio_io  # noqa: E402  (read_mono, lufs; the name `render` is this world's render call)
+import world_api  # noqa: E402
 
 ROOT = HERE.parent
 BIN = ROOT.parent / "target" / "release" / "takedown"
@@ -75,9 +76,9 @@ def run_bank(u, P, W, m_, n_, fr0, isplate, sjit, bjit, sextra, det, beta, gstat
 
     P[F, 6] per frame: ladder scale Hz, T60 scale, breath blend, aspect, stiffness, tilt.
     W[F/WD, N] strike weight of every mode (the strike point moves).
-    cfg: snom, ceil, roll, sig0, sig2, bmult, kt, kr, rthr, fs, hfb (amplitude boost of modes above 4 kHz).
+    cfg: snom, ceil, roll, sig0, sig2, bmult, kt, kr, rthr, fs, hfb (amplitude boost of modes above 4 kHz), tcap (most the tension raises the pitch).
     """
-    snom, ceil_, roll, sig0, sig2, bmult, kt, kr, rthr, fs, hfb = cfg
+    snom, ceil_, roll, sig0, sig2, bmult, kt, kr, rthr, fs, hfb, tcap = cfg
     T = u.shape[0]
     N = m_.shape[0]
     F = P.shape[0]
@@ -125,7 +126,7 @@ def run_bank(u, P, W, m_, n_, fr0, isplate, sjit, bjit, sextra, det, beta, gstat
             e_sum += zr[k] * zr[k] + zi[k] * zi[k]
         e0 = 1e-12
         elow = 1e-12
-        tm_prev = 1.0 + min(kt * env, 0.15)
+        tm_prev = 1.0 + min(kt * env, tcap)
         for k in range(N):
             if isplate[k] == 1:
                 q = m_[k] * m_[k] * asp + n_[k] * n_[k] / asp
@@ -313,7 +314,7 @@ def mix_pick(w, floor=0.18):
 BASE = dict(kind="plate", a0=1.0, b0=0.005, thin_from=3000.0, thin_df=8.0, ceil=15000.0, roll=14000.0, bm=3.0,
             sweep=(0.1, 0.4), strike=((0.5, 0.1), (0.5, 0.3)), kt=0.03, kr=0.0, tilt=0.3, t60=(0.7, 1.4),
             onset=1.0, burst=0.25, train=0.0, rain=0.0, push=0.0, push_fc=300.0, depth=0.4, jitter_det=0.0004,
-            hard=(10, 1), hfb=0.0, min_rise=0.0)
+            hard=(10, 1), hfb=0.0, min_rise=0.0, touch=1.4)
 PRESETS = {
     "steel_sheet_gong": dict(a0=1.35, b0=0.010, snom=240.0, fold=(170, 340), rest=220, sig0=1.6, sig2=1.2e-7, kt=0.06,
                              tilt=0.6, hfb=2.0, burst=0.25, train=0.5, rain=14, depth=0.45, t60=(0.7, 1.5),
@@ -415,20 +416,14 @@ def lpc_whiten(x, sr, order=32, win_s=0.5, hop_s=0.25, gamma=0.985):
     return y
 
 
-def load_raw(wav: Path, tag: str, tmp: Path):
-    import warnings
-    sr, x = render.read_mono(wav)
+def load_raw(wav: Path, tag: str, tmp: Path = None):
+    """The take as evidence arrays; `takedown analyze` runs once per content (world_api caches it)."""
+    sr, x = audio_io.read_mono(wav)
     if sr != SR:
         g = np.gcd(sr, SR)
         x = signal.resample_poly(x, SR // g, sr // g)
-    frames, onsets = tmp / f"{tag}.frames.csv", tmp / f"{tag}.onsets.csv"
-    subprocess.run([str(BIN), "analyze", str(wav), "--frames", str(frames), "--onsets", str(onsets)],
-                   stdout=subprocess.DEVNULL, check=True)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)
-        fr = np.atleast_1d(np.genfromtxt(frames, delimiter=",", names=True))
-        on = np.atleast_1d(np.genfromtxt(onsets, delimiter=",", names=True))
-    picked = on[on["picked"] == 1]["time_s"] if on.size and on.dtype.names else np.zeros(0)
+    fr, on = world_api.analysis(wav)
+    picked = on["time_s"] if len(on) and on.dtype.names else np.zeros(0)
     nF = int(np.ceil(len(x) / SPF)) + 2
 
     def col(name):
@@ -574,7 +569,7 @@ def build_force(p, ev, seed):
         if r < p["min_rise"]:
             continue
         fi = min(int(t * FRAME_HZ) + 3, nF - 1)
-        vel = 0.10 + 0.90 * lnf[fi] ** 1.4
+        vel = 0.10 + 0.90 * lnf[fi] ** p["touch"]
         vel *= np.clip(0.55 + r / 16.0, 0.55, 1.25)
         ev_list.append((int(t * SR), p["onset"] * vel, brf[min(int(t * FRAME_HZ) + 2, nF - 1)], True))
     # breath rain: a Poisson shower whose rate follows loudness, soft strikes at random points
@@ -629,21 +624,35 @@ def build_force(p, ev, seed):
     return u, U, V
 
 
+def make_cfg(p):
+    # the tension can lift the pitch by at most 15% (more only when the drop knob is turned past the named settings)
+    return np.array([p["snom"], p["ceil"], p["roll"], p["sig0"], p["sig2"], p["bm"], p["kt"], p["kr"], 1.15, float(SR),
+                     p["hfb"], max(0.15, p["kt"] - 0.03)])
+
+
 _MODS: dict = {}
 
 
-def render_object(name, ev, seed=7):
-    p = PRESETS[name]
-    if name not in _MODS:
-        _MODS[name] = build(name)
-    mod = _MODS[name]
-    u, U, V = build_force(p, ev, seed + sum(map(ord, name)))
+def bank(name, bseed=1):
+    """The resonator bank of a named object (random draws fixed by bseed), built once per process."""
+    if (name, bseed) not in _MODS:
+        if len(_MODS) > 12:
+            _MODS.pop(next(iter(_MODS)))
+        _MODS[(name, bseed)] = build(name, bseed)
+    return _MODS[(name, bseed)]
+
+
+def render_params(p, mod, ev, fseed):
+    u, U, V = build_force(p, ev, fseed)
     P, _, _ = frame_params(p, ev)
     W = np.ascontiguousarray(weights(mod, U, V))
-    cfg = np.array([p["snom"], p["ceil"], p["roll"], p["sig0"], p["sig2"], p["bm"], p["kt"], p["kr"], 1.15, float(SR), p["hfb"]])
     L, R = run_bank(np.ascontiguousarray(u), P, W, mod["m"], mod["n"], mod["fr0"], mod["isplate"], mod["sjit"],
-                    mod["bjit"], mod["sextra"], mod["det"], mod["beta"], mod["gstat"], mod["gl"], mod["gr"], cfg)
+                    mod["bjit"], mod["sextra"], mod["det"], mod["beta"], mod["gstat"], mod["gl"], mod["gr"], make_cfg(p))
     return np.stack([L, R], 1), u
+
+
+def render_object(name, ev, seed=7):
+    return render_params(PRESETS[name], bank(name), ev, seed + sum(map(ord, name)))
 
 
 def morph_weights(spec, ev):
@@ -681,6 +690,77 @@ def level(y):
     return limit(y * g, 0.96)
 
 
+# ------------------------------------------------------------ the workbench interface
+
+K = world_api.Knob
+_NAMES = ("steel_sheet_gong", "glass_rod_ladder", "chime_bar_bell", "tom_membrane_drop", "cracked_rattle_rain", "huge_slab_sub")
+# every knob but "base" overrides one internal parameter (absolute) or scales it (pitch is a shift, ring a scale)
+_ABS = dict(snap="burst", touch="touch", sing="train", drop="kt", dark="tilt", rain="rain")
+
+
+def _start(name):
+    p = PRESETS[name]
+    return dict(base=name, pitch=0.0, ring=1.0, **{k: p[v] for k, v in _ABS.items()})
+
+
+SPEC = world_api.WorldSpec(
+    id="plate", name="Struck objects",
+    about="Your hits strike a big resonant object (a steel sheet, glass rod, drum head, chime bar, cracked plate or slab), "
+          "and your hum and breath make it ring and sing.",
+    knobs=(
+        K("base", "Object", "Which object you are hitting; it sets everything the other knobs leave alone.", kind="choice",
+          choices=_NAMES, default="tom_membrane_drop"),
+        K("pitch", "Pitch", "Tunes the whole object up or down, and where your hum makes it sing.", lo=-12.0, hi=12.0,
+          default=0.0, unit="semitones"),
+        K("ring", "Ring time", "How long it rings after a hit: tight and dead to a long wash.", lo=0.25, hi=4.0, default=1.0,
+          unit="x"),
+        K("snap", "Snap", "How much of your own hit sound is in the strike: low is a soft thud, high is a sharp crack.",
+          lo=0.0, hi=0.9, default=0.5),
+        K("touch", "Touch", "How much loud hits stand out from quiet ones: low makes every hit land hard, high only your biggest.",
+          lo=0.5, hi=3.0, default=1.4),
+        K("sing", "Sing along", "How strongly your hum rings the object at your pitch.", lo=0.0, hi=3.0, default=0.0),
+        K("drop", "Pitch drop", "How far each hit sags in pitch as it dies away: none to a big laser-tom fall.", lo=0.0, hi=0.3,
+          default=0.18),
+        K("dark", "Darkness", "Bright and glassy at low, dull and woody at high.", lo=0.0, hi=2.0, default=0.5),
+        K("rain", "Rain", "A shower of tiny taps that follows how breathy and loud you are.", lo=0.0, hi=120.0, default=0.0,
+          unit="per second"),
+    ),
+    starts={n: _start(n) for n in _NAMES},
+)
+
+PEAK_GUARD = 400.0  # about 30x the tom setting's raw peak on the test takes
+_EV: dict = {}  # prepared takes, by content
+
+
+def prepared(wav: Path):
+    key = world_api.file_key(wav)
+    if key not in _EV:
+        if len(_EV) >= 4:
+            _EV.pop(next(iter(_EV)))
+        _EV[key] = derive(load_raw(wav, key))
+    return _EV[key]
+
+
+def render(wav: Path, knobs, seed: int = 0):
+    """The take struck through the chosen object, as stereo float (n, 2) at 48 kHz, unlevelled. Seed 0 is the command
+    line; another int redraws the object's random detuning, damping and the rain and strike-point jitter."""
+    k = SPEC.check(knobs)
+    seed = int(seed)
+    base = k["base"]
+    p = dict(PRESETS[base])
+    c = 2.0 ** (k["pitch"] / 12.0)
+    p["snom"], p["rest"] = p["snom"] * c, p["rest"] * c
+    p["fold"] = (p["fold"][0] * c, p["fold"][1] * c)
+    p["t60"] = (p["t60"][0] * k["ring"], p["t60"][1] * k["ring"])
+    for kid, pid in _ABS.items():
+        p[pid] = k[kid]
+    y, _ = render_params(p, bank(base, 1 + seed), prepared(wav), 7 + seed + sum(map(ord, base)))
+    peak = np.abs(y).max()
+    if peak > PEAK_GUARD:  # only the far corners of the knobs get here (the named settings peak near 100 at most): level only
+        y = y * (PEAK_GUARD / peak)
+    return y, SR
+
+
 SETTINGS = {
     "steel_sheet_gong": "a huge thin steel sheet: long bright inharmonic ring, pitch sags after each hit, hums make it sing",
     "glass_rod_ladder": "a long narrow glass plate: a pitched ladder of rings that sings at the hum",
@@ -698,6 +778,9 @@ PREP: dict = {}
 
 def init_worker(prep, cache):
     PREP.update(prep)
+    for ex_, (fn, _) in EXCERPTS.items():
+        if ex_ in prep:
+            _EV[world_api.file_key(MATERIAL / fn)] = prep[ex_]
     os.environ["NUMBA_CACHE_DIR"] = cache
 
 
@@ -715,7 +798,11 @@ def job(args):
     ex, sname, spec, control = args
     ev = PREP[ex + ("-rev" if control else "")]
     t0 = time.time()
-    z = level(render_setting(ev, spec))
+    if isinstance(spec, str) and not control and ex in EXCERPTS:
+        y, _ = render(MATERIAL / EXCERPTS[ex][0], SPEC.start(spec), 0)  # the same call the workbench makes
+    else:
+        y = render_setting(ev, spec)
+    z = level(y)
     if not np.isfinite(z).all():
         raise RuntimeError(f"non-finite samples in {ex} {sname}")
     dt = time.time() - t0
@@ -841,7 +928,7 @@ def stats(path):
     tg, tl = tonality(mid)
     return dict(peak=float(np.abs(z).max()), rms_db=float(20 * np.log10(np.sqrt((mid**2).mean()) + 1e-12)),
                 nan=bool(np.isnan(z).any()), above8k=float(spec[f > 8000].sum() / spec.sum()),
-                centroid=float((f * spec).sum() / spec.sum()), dur=len(z) / sr, lufs=float(render.lufs(mid, sr)),
+                centroid=float((f * spec).sum() / spec.sum()), dur=len(z) / sr, lufs=float(audio_io.lufs(mid, sr)),
                 ton=tg, ton_local=tl)
 
 
@@ -854,15 +941,13 @@ def probe_decay(name):
     ev = dict(n=n, nF=nF, ln=np.full(nF, 0.6), ln_slow=np.full(nF, 0.5), bright=np.full(nF, 0.5),
               bright_slow=np.full(nF, 0.5), breath=np.zeros(nF), f0=np.full(nF, 100.0), voiced=np.zeros(nF),
               vp=np.zeros(nF), above=np.zeros(nF))
-    if name not in _MODS:
-        _MODS[name] = build(name)
-    mod = _MODS[name]
+    mod = bank(name)
     P, U0, V0 = frame_params(p, ev)
     u = np.zeros(n)
     pulse(u, int(0.2 * SR), 1.0, 4)
     nsub = nF // WD + 3
     W = np.ascontiguousarray(weights(mod, np.full(nsub, 0.3), np.full(nsub, 0.4)))
-    cfg = np.array([p["snom"], p["ceil"], p["roll"], p["sig0"], p["sig2"], p["bm"], p["kt"], p["kr"], 1.15, float(SR), p["hfb"]])
+    cfg = make_cfg(p)
     L, R = run_bank(u, P, W, mod["m"], mod["n"], mod["fr0"], mod["isplate"], mod["sjit"], mod["bjit"], mod["sextra"],
                     mod["det"], mod["beta"], mod["gstat"], mod["gl"], mod["gr"], cfg)
     y = 0.5 * (L + R)
@@ -920,7 +1005,7 @@ def main():
     raw = {ex: load_raw(MATERIAL / EXCERPTS[ex][0], ex, tmp) for ex in exs}
     if full:
         tag, take, a, b = LONG
-        sr, x = render.read_mono(GOLDEN / f"{take}.wav")
+        sr, x = audio_io.read_mono(GOLDEN / f"{take}.wav")
         cut = tmp / f"{take}-{int(a)}-{int(b)}.wav"
         wavfile.write(cut, sr, (np.clip(x[int(a * sr) : int(b * sr)], -1, 1) * 32767).astype(np.int16))
         raw[tag] = load_raw(cut, tag, tmp)

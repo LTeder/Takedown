@@ -39,8 +39,11 @@ not heard.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 import time
+import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,7 +57,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import diversity  # noqa: E402
 import precheck  # noqa: E402
-import render  # noqa: E402
+import render as audio_render  # noqa: E402
+import world_api  # noqa: E402
 
 numba.set_num_threads(4)
 
@@ -194,6 +198,9 @@ class Excerpt:
     bounds: list = field(default_factory=list)
     labels: list = field(default_factory=list)
     seg_note: str = ""
+    mag: np.ndarray = None  # log-mel source STFT, kept for re-segmenting
+    base: "Excerpt" = None  # a segmented copy points at the excerpt it was cut from (shares the noise bed)
+    segs: dict = field(default_factory=dict)
 
     def at(self, c: np.ndarray, a: int, b: int) -> np.ndarray:
         """A per-frame curve at every sample of [a, b)."""
@@ -214,7 +221,7 @@ def fold(f: float, lo: float, hi: float) -> float:
 def load_take(name: str) -> Take:
     WORK.mkdir(parents=True, exist_ok=True)
     wav = GOLDEN / f"{name}.wav"
-    sr, x = render.read_mono(wav)
+    sr, x = audio_render.read_mono(wav)
     assert sr == SR
     fr, _ = precheck.analyze(BIN, wav, WORK)
     on = np.atleast_1d(np.genfromtxt(WORK / f"{name}.onsets.csv", delimiter=",", names=True))
@@ -349,9 +356,12 @@ def snap_frame(ex: Excerpt, i: int, rad: int, cv: np.ndarray, cl: np.ndarray, Ls
     return int(c[np.argmax(sc)])
 
 
-def segment(ex: Excerpt, min_len: float, max_secs: int, cap_s: float, per_s: float = 12.0) -> None:
+def segment(ex: Excerpt, min_len: float, max_secs: int, cap_s: float, per_s: float = 12.0, scale: float = 1.0) -> None:
     """Foote novelty on log-mel + evidence; sets ex.bounds (sample indices, including 0 and n)."""
-    mag = frames_of(ex.x, 1200, HOP, 2048)
+    src = ex.base if ex.base is not None else ex
+    if src.mag is None:
+        src.mag = frames_of(ex.x, 1200, HOP, 2048)
+    mag = src.mag
     mel = 10 * np.log10(mag.astype(np.float64) ** 2 @ mel_filters().T + 1e-10)
     nf = min(len(mel), ex.nf)
     fr = ex.fr[:nf]
@@ -365,7 +375,7 @@ def segment(ex: Excerpt, min_len: float, max_secs: int, cap_s: float, per_s: flo
     feat = feat - feat.mean(0)
     feat /= np.linalg.norm(feat, axis=1, keepdims=True) + 1e-9
     ssm = feat @ feat.T
-    half = 40  # 4 s kernel at 20 Hz
+    half = int(round(40 * float(np.clip(scale, 0.35, 1.5))))  # 4 s kernel at 20 Hz
     g = np.exp(-0.5 * (np.arange(-half, half) / (half * 0.6)) ** 2)
     kern = np.outer(g, g) * np.outer(np.sign(np.arange(-half, half) + 0.5), np.sign(np.arange(-half, half) + 0.5))
     p = np.pad(ssm, half, mode="reflect")
@@ -401,10 +411,12 @@ def segment(ex: Excerpt, min_len: float, max_secs: int, cap_s: float, per_s: flo
     Ls = ndimage.uniform_filter1d(ex.L, 60)
     cuts = sorted(snap_frame(ex, int(c * pool), 240, cv, cl, Ls) for c in chosen)
 
-    def clean(cs: list[int], mind: int = 400) -> list[int]:
+    guard = int(400 * float(np.clip(scale, 0.3, 1.5)))
+
+    def clean(cs: list[int], mind: int = guard) -> list[int]:
         out: list[int] = []
         for c in sorted(cs):
-            if c > 400 and ex.nf - c > 400 and all(abs(c - o) >= mind for o in out):
+            if c > guard and ex.nf - c > guard and all(abs(c - o) >= mind for o in out):
                 out.append(c)
         return out
 
@@ -515,13 +527,16 @@ def mode_set(fam: str, f_base: float, rng, B: float, alpha: float, ceiling: floa
     return f, r, gain
 
 
-def pick_strikes(ex: Excerpt, a: int, b: int) -> np.ndarray:
+def pick_strikes(ex: Excerpt, a: int, b: int, amt: float = 1.0) -> np.ndarray:
     """Onset sample indices in [a, b): the picked ones, plus the strongest others so a hum still gets struck."""
     c = ex.cand
     inside = (c["t"] * SR >= a) & (c["t"] * SR < b - 2000)
     ci = c[inside]
     take = ci["picked"] == 1
-    need = max(0, int(1.5 * (b - a) / SR) - take.sum())
+    if amt < 1.0 and take.any():  # fewer hits strike it: only the strongest picked ones stay
+        pi = np.flatnonzero(take)
+        take[pi[np.argsort(ci["strength"][pi])[: pi.size - int(np.ceil(amt * pi.size))]]] = False
+    need = max(0, int(1.5 * (b - a) / SR * amt) - take.sum())
     rest = np.flatnonzero(~take)
     if need and rest.size:
         take[rest[np.argsort(-ci["strength"][rest])[:need]]] = True
@@ -545,7 +560,7 @@ def strike_excitation(ex: Excerpt, a: int, b: int, P: dict) -> tuple[np.ndarray,
     so the raw click does not ride on the bank, only its weight and brightness do."""
     n = b - a
     e = np.zeros((3, n))
-    strikes = pick_strikes(ex, a, b) - a
+    strikes = pick_strikes(ex, a, b, P["hits"]) - a
     loud = ex.fr["loudness_db"]
     peaks = np.array([np.max(loud[i // HOP : i // HOP + 6]) for i in (strikes + a)]) if strikes.size else np.zeros(0)
     ref = np.percentile(loud, 97)
@@ -612,6 +627,12 @@ def eng_modal(ex: Excerpt, a: int, b: int, P: dict, rng, bowed: bool = False) ->
     if bowed:
         fscale = np.clip(2 ** (lf_b) / med_f, 0.5, 1.6) * 2 ** ((ex.at_blk(ex.hb, a, b, blk) - 0.5) * P["tmod"] * 0.5 / 12)
         e = friction_excitation(ex, a, b, P, rng, L ** P["gam"])
+        if P["hits"] > 1:  # asked for more of his hits: they strike the bowed bank too, up to 2.5 times the bow's own level
+            es, nstr = strike_excitation(ex, a, b, P)
+            if nstr:
+                rb = np.sqrt(np.mean(bank(e, starts, fr_hz, r_base, gain, fscale, dscale, 0.0, 0.0, blk) ** 2)) + 1e-12
+                rs_ = np.sqrt(np.mean(bank(es, starts, fr_hz, r_base, gain, fscale, dscale, 0.0, 0.0, blk) ** 2)) + 1e-12
+                e = e + es * ((P["hits"] - 1) * 2.5 * rb / rs_)
         y = bank(e, starts, fr_hz, r_base, gain, fscale, dscale, 0.0, 0.0, blk)
         P["modes"] = int(fr_hz.size)
         return y
@@ -651,7 +672,7 @@ def eng_fm(ex: Excerpt, a: int, b: int, P: dict, rng) -> np.ndarray:
     r1, r2 = P["ratios"]
     V = int(P["voices"])
     if P["mode"] == "hit":
-        strikes = pick_strikes(ex, a, b) - a
+        strikes = pick_strikes(ex, a, b, P["hits"]) - a
         loud = ex.fr["loudness_db"]
         ref = np.percentile(loud, 97)
         env = np.zeros(n)
@@ -726,6 +747,8 @@ def additive(fq, am, ph0, hop):
 
 def bed_of(ex: Excerpt) -> np.ndarray:
     """Phase-randomised STFT of the whole excerpt: magnitudes (its spectral movement) kept, waveform gone."""
+    if ex.base is not None:
+        return bed_of(ex.base)
     if ex.bed is None:
         rng = np.random.default_rng(7)
         _, _, Z = signal.stft(ex.x, SR, nperseg=2048, noverlap=1536)
@@ -910,7 +933,7 @@ def eng_grain(ex: Excerpt, a: int, b: int, P: dict, rng) -> np.ndarray:
     for g in range(ng):
         for m, r in enumerate(ratios):
             f = fold(anchor * r * rng.choice([1, 2, 3, 4]), 120, 4200)
-            t60 = rng.uniform(0.02, 0.08)
+            t60 = rng.uniform(0.02, 0.08) * P["ring"]
             rr = np.exp(-6.908 / (t60 * SR))
             w = 2 * np.pi * f / SR
             amp = [0.6, 0.3, 0.15][m]
@@ -925,7 +948,7 @@ ENGINES = dict(modal=eng_modal, bow=eng_bow, fm=eng_fm, partial=eng_partial, clo
 # ---------------------------------------------------------------- the router
 
 
-def prep(engine: str, S: dict, rng, ov: dict, label: str) -> dict:
+def prep(engine: str, S: dict, rng, ov: dict, label: str, o: dict) -> dict:
     u = lambda lo_hi: float(rng.uniform(*lo_hi))
     if engine in ("modal", "bow"):
         P = dict(fam=str(rng.choice(S["fam"])), B=float(np.exp(rng.uniform(*np.log(S["B"])))), alpha=float(rng.uniform(0.6, 1.0)),
@@ -949,14 +972,59 @@ def prep(engine: str, S: dict, rng, ov: dict, label: str) -> dict:
     else:
         P = dict(gamma=u(S["gamma"]), body=S["body"], fc_mul=float(rng.uniform(0.9, 1.6)))
     P.update(ov)
+    P["hits"], P["ring"] = o["hits"], o["ring"]
+    ring, k = o["ring"], o["strange"]
+    if engine in ("modal", "bow"):
+        if ring != 1:
+            P["t60"] *= ring
+        if k != 1:
+            P["B"] *= k * k
+            P["alpha"] = float(np.clip(1 - (1 - P["alpha"]) * k, 0.3, 1.6))
+        if o["hits"] != 1:
+            P["fric"] = P["fric"] / max(o["hits"], 0.25)
+    elif engine == "partial":
+        if k != 1:
+            P["s"] = 1 + (P["s"] - 1) * k
+    elif engine == "cloud":
+        if ring != 1:
+            P["q"] *= ring
+    elif engine == "fm":
+        if k != 1:
+            P["index"] *= k
+        if ring != 1:
+            P["tau"] *= ring
     return P
 
 
-def route(labels: list, S: dict, seed: int, ex_i: int, s_i: int) -> list:
+def swap(eng: str, ov: dict, bias: float, S: dict) -> tuple:
+    """Nudge an engine toward struck (bias < 0) or sustained (bias > 0)."""
+    if bias > 0:
+        if eng == "modal":
+            return "bow", {k: v for k, v in ov.items() if k == "fam"}
+        if eng == "grain":
+            return "cloud", {}
+        if eng == "fm" and ov.get("mode") == "hit":
+            return eng, {**ov, "mode": "sustain"}
+    else:
+        if eng == "bow":
+            return "modal", {k: v for k, v in ov.items() if k == "fam"}
+        if eng == "partial":
+            return "modal", {"fam": "plate"}
+        if eng == "cloud":
+            return "grain", {}
+        if eng == "fm" and ov.get("mode") != "hit":
+            return eng, {**ov, "mode": "hit"}
+    return eng, ov
+
+
+def route(labels: list, S: dict, seed: int, ex_i: int, s_i: int, o: dict) -> list:
     """A fixed rotation per label from the setting's plan (never a dice roll); the seed tree only sets preparation points."""
     ss = np.random.SeedSequence([seed, ex_i, s_i])  # a seed tree: one child per section, plus one per boundary
     kids = ss.spawn(len(labels) + 2)
     plan, prev = [], None
+    bias = o["bias"]
+    urng = np.random.default_rng(kids[len(labels)]) if bias != 0 else None
+    us = urng.uniform(size=len(labels)) if urng is not None else None
     for i, lab in enumerate(labels):
         rng = np.random.default_rng(kids[i])
         lst = S["plan"][lab["label"]]
@@ -964,7 +1032,9 @@ def route(labels: list, S: dict, seed: int, ex_i: int, s_i: int) -> list:
         if lst[k] == prev:  # never the same world twice running
             k = (k + 1) % len(lst)
         eng, ov = lst[k]
-        plan.append(dict(engine=eng, P=prep(eng, S, rng, ov, lab["label"]), rng=rng))
+        if us is not None and us[i] < abs(bias):
+            eng, ov = swap(eng, ov, bias, S)
+        plan.append(dict(engine=eng, P=prep(eng, S, rng, ov, lab["label"], o), rng=rng))
         prev = lst[k]
     return plan
 
@@ -994,27 +1064,35 @@ def tilt_match(ex: Excerpt, y: np.ndarray, a: int, bright: float) -> np.ndarray:
     return np.pad(out, (0, y.size - out.size))
 
 
-def follow(ex: Excerpt, y: np.ndarray, a: int, b: int, beta: float) -> np.ndarray:
+def follow(ex: Excerpt, y: np.ndarray, a: int, b: int, beta: float, amount: float = 1.0) -> np.ndarray:
     """Give the section his RMS envelope: his dB curve (30 dB range) minus `beta` of the engine's own, applied as a
     smoothed gain."""
     own = env_db_of(y)
     own = np.maximum(own, own.max() - 60)
     tgt = np.maximum(ex.env_db[a:b], ex.env_top - 32)
     g = (tgt - tgt.mean()) - beta * (own - own.mean())
+    if amount != 1.0:
+        g = g * amount
     g = np.clip(g, -30, 30)
     lp = np.exp(-1 / (0.008 * SR))
     g = signal.lfilter([1 - lp], [1, -lp], g, zi=[g[0] * lp])[0]
     return y * 10 ** (g / 20)
 
 
-def render_piece(ex: Excerpt, S: dict, seed: int, ex_i: int, s_i: int, name: str, log) -> tuple[np.ndarray, list]:
-    plan = route(ex.labels, S, seed, ex_i, s_i)
+def render_piece(ex: Excerpt, S: dict, seed: int, ex_i: int, s_i: int, name: str, log, o: dict) -> tuple[np.ndarray, list]:
+    plan = route(ex.labels, S, seed, ex_i, s_i, o)
     brng = np.random.default_rng(np.random.SeedSequence([seed, ex_i, s_i, 99]))
     n = ex.n
     out = np.zeros(n)
     nsec = len(plan)
     xf = [int(brng.uniform(0.1, 0.4) * SR) for _ in range(nsec - 1)]
     meanloud = np.mean([l["loud"] for l in ex.labels])
+    c = o["contrast"]
+    if c > 1:  # more contrast: each section also gets its own brightness and level, alternating in sign
+        crng = np.random.default_rng(np.random.SeedSequence([seed, ex_i, s_i, 98]))
+        sgn = np.where(np.arange(nsec) % 2 == 0, 1.0, -1.0)
+        bmul = 2 ** (sgn * crng.uniform(0.5, 1.0, nsec) * (c - 1) * 0.9)
+        lvl = sgn * crng.uniform(-1.0, 1.0, nsec) * (c - 1) * 6.0
     info = []
     for i, (p, lab) in enumerate(zip(plan, ex.labels)):
         s, e = ex.bounds[i], ex.bounds[i + 1]
@@ -1023,13 +1101,17 @@ def render_piece(ex: Excerpt, S: dict, seed: int, ex_i: int, s_i: int, name: str
         a, b = max(0, s - lx - 2400), min(n, e + rx + 2400)
         t_ = time.time()
         y = np.nan_to_num(ENGINES[p["engine"]](ex, a, b, p["P"], p["rng"]))
-        y = tilt_match(ex, y, a, S["bright"])
-        y = follow(ex, y, a, b, BETA[p["engine"]])
+        y = tilt_match(ex, y, a, S["bright"] * (float(bmul[i]) if c > 1 else 1.0))
+        y = follow(ex, y, a, b, BETA[p["engine"]], o["follow"])
         dt = time.time() - t_
         # level: the take's own balance between sections (up to 12 dB), his envelope already inside the section
         core = y[s - a : e - a]
         rms = np.sqrt(np.mean(core**2) + 1e-14)
         rel = float(np.clip(lab["loud"] - meanloud, -12, 12))
+        if c != 1:
+            rel = float(np.clip(rel * c, -12 * max(c, 1), 12 * max(c, 1)))
+        if c > 1:
+            rel += float(lvl[i])
         y *= 10 ** ((-20 + rel) / 20) / rms
         win = np.ones(b - a)
         if i > 0:  # equal-power fade-in centred on the boundary
@@ -1039,7 +1121,7 @@ def render_piece(ex: Excerpt, S: dict, seed: int, ex_i: int, s_i: int, name: str
             t = np.clip((np.arange(a, b) - (e - xf[i] / 2)) / xf[i], 0, 1)
             win *= np.cos(0.5 * np.pi * t)
         out[a:b] += y * win
-        ps = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in p["P"].items() if k not in ("voicings", "label")}
+        ps = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in p["P"].items() if k not in ("voicings", "label", "hits", "ring")}
         info.append(dict(t0=s / SR, t1=e / SR, label=lab["label"], engine=p["engine"], P=ps, secs=dt))
         log(f"    {s / SR:6.1f}-{e / SR:6.1f}s {lab['label']:8s} -> {p['engine']:7s} {dt:5.1f}s {ps}")
     out = signal.sosfilt(signal.butter(2, 30, "high", fs=SR, output="sos"), out)
@@ -1056,10 +1138,108 @@ def limit(y: np.ndarray, thr: float, look: int = 240) -> np.ndarray:
 
 
 def finish(y: np.ndarray) -> np.ndarray:
-    """To -16 LUFS without ever reaching render.for_listening's soft clip: limit first, so peaks do not make HF clicks."""
+    """To -16 LUFS without ever reaching audio_render.for_listening's soft clip: limit first, so peaks do not make HF clicks."""
     for _ in range(5):
-        y = limit(y * 10 ** ((render.TARGET_LUFS - render.lufs(y, SR)) / 20), 0.62)
+        y = limit(y * 10 ** ((audio_render.TARGET_LUFS - audio_render.lufs(y, SR)) / 20), 0.62)
     return y
+
+
+# ------------------------------------------------------------------ the world's knobs and one render call
+
+SPEC = world_api.WorldSpec(
+    id="router",
+    name="Section worlds",
+    about="Cuts your take where it changes and gives each stretch its own sound world: struck metal, bowed glass, bell tones, stretched voices, chord clouds or grain swarms.",
+    knobs=(
+        world_api.Knob("base", "Palette", "Which family of sounds the sections draw from; it sets everything the other knobs leave alone.",
+                       default="glass-choir", kind="choice", choices=tuple(SETTINGS_ORDER)),
+        world_api.Knob("section_len", "Section length", "How long one sound world lasts: short means it changes every second or two, long means a few big movements.",
+                       lo=0.4, hi=2.5, default=1.0, unit="x"),
+        world_api.Knob("contrast", "Contrast between sections", "How different neighbouring sections are in loudness and brightness: none is one even wash, high is loud against quiet and dull against bright.",
+                       lo=0.0, hi=2.0, default=1.0, unit="x"),
+        world_api.Knob("bias", "Struck or sustained", "Pushes the sounds toward struck, short, hit-like voices (left) or held, bowed, drifting ones (right).",
+                       lo=-1.0, hi=1.0, default=0.0),
+        world_api.Knob("bright", "Brightness", "How bright the result is compared with your take: dark and woolly on the left, glittering and airy on the right.",
+                       lo=0.35, hi=1.8, default=0.65, unit="x"),
+        world_api.Knob("hits", "Your hits strike it", "How many of your own mouth hits strike the metal and bells: none leaves them ringing on their own, a lot makes every click and pop land.",
+                       lo=0.0, hi=2.0, default=1.0, unit="x"),
+        world_api.Knob("follow", "Follows your dynamics", "How closely the sound swells and dips with your loudness: none lets each sound keep its own shape, high exaggerates your every breath.",
+                       lo=0.0, hi=1.5, default=1.0, unit="x"),
+        world_api.Knob("ring", "Ring length", "How long the metal, glass and resonators keep ringing after they are excited: short is dry and tight, long is washy.",
+                       lo=0.25, hi=3.0, default=1.0, unit="x"),
+        world_api.Knob("strange", "Strangeness", "How far the tones stray from a normal harmonic sound: none is pure and in tune, high is stretched, clangorous and detuned.",
+                       lo=0.0, hi=2.0, default=1.0, unit="x"),
+    ),
+    starts={n: dict(base=n, section_len=1.0, contrast=1.0, bias=0.0, bright=SETTINGS[n]["bright"], hits=1.0, follow=1.0, ring=1.0, strange=1.0)
+            for n in SETTINGS_ORDER},
+)
+
+LAST: dict = {}  # the last render's sections (for the command line's notes)
+_EX: dict = {}  # prepared excerpts by content key, newest last
+
+
+def prepared(wav: Path) -> Excerpt:
+    """The whole prepared take as one excerpt, analysed once per file content (world_api's cached `takedown analyze`)."""
+    key = world_api.file_key(wav)
+    if key in _EX:
+        return _EX[key]
+    fr, _ = world_api.analysis(wav)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        on = np.atleast_1d(np.genfromtxt(world_api.analysis_dir(wav) / "take.onsets.csv", delimiter=",", names=True))
+    if not on.dtype.names:  # a header-only file
+        on = np.zeros(0, dtype=[("time_s", float), ("strength", float), ("picked", float)])
+    sr, x = audio_render.read_mono(wav)
+    if sr != SR:
+        raise ValueError(f"{wav}: the router wants {SR} Hz, got {sr}")
+    loud = fr["loudness_db"]
+    floor = float(np.percentile(loud, 10))
+    m = (fr["voiced_p"] >= 0.6) & (loud > floor + 12)
+    kf = fold(float(np.median(fr["f0_hz"][m])) if m.sum() > 50 else 110.0, 70, 140)
+    t = Take(wav.stem, x, fr, on, kf, floor)
+    ex = make_excerpt(t, wav.stem, 0.0, (len(x) + 0.5) / SR, "")
+    while len(_EX) >= 4:
+        _EX.pop(next(iter(_EX)))
+    _EX[key] = ex
+    return ex
+
+
+def segmented(ex0: Excerpt, scale: float) -> Excerpt:
+    """`ex0` cut into labelled sections; `scale` stretches the section length (1.0 is the command line's)."""
+    key = round(float(scale), 4)
+    if key not in ex0.segs:
+        ex = dataclasses.replace(ex0, base=ex0, segs={}, bounds=[], labels=[], seg_note="")
+        long_ = ex.n / SR > 60
+        sc = float(scale)
+        segment(ex, min_len=max(1.0, (4.0 if long_ else 3.0) * sc), max_secs=max(2, int(round((14 if long_ else 7) / sc))),
+                cap_s=(CAP_LONG_S if long_ else CAP_S) * sc, per_s=12.0 * sc, scale=sc)
+        while len(ex0.segs) >= 8:
+            ex0.segs.pop(next(iter(ex0.segs)))
+        ex0.segs[key] = ex
+    return ex0.segs[key]
+
+
+def render(wav: Path, knobs: Mapping[str, float | str], seed: int | tuple = 0, *, _ex: Excerpt | None = None, _log=None) -> tuple[np.ndarray, int]:
+    """Re-voice a prepared take section by section. Returns (audio, sample rate), unlevelled.
+
+    `seed` is an int (the app's dice) or (seed, excerpt index, setting index), which is what the command line passes.
+    `_ex` is the command line's excerpt of a whole golden take, used in place of analysing `wav`; `_log` prints per-section lines.
+    """
+    k = SPEC.check(knobs)
+    base = str(k["base"])
+    sd = tuple(int(v) for v in seed) if isinstance(seed, (tuple, list)) else (int(seed), 0, SETTINGS_ORDER.index(base))
+    ex = segmented(_ex if _ex is not None else prepared(Path(wav)), float(k["section_len"]))
+    S = dict(SETTINGS[base])
+    ratio = float(k["bright"]) / S["bright"]
+    if ratio != 1.0:  # a brighter ask also opens the materials' top end and the hits' low-pass
+        S["ceil"] = min(S["ceil"] * ratio**0.5, 1.4)
+        S["exc_lp"] = min(S["exc_lp"] * ratio**0.5, 16000.0)
+    S["bright"] = float(k["bright"])
+    o = dict(contrast=float(k["contrast"]), bias=float(k["bias"]), hits=float(k["hits"]), follow=float(k["follow"]),
+             ring=float(k["ring"]), strange=float(k["strange"]))
+    y, info = render_piece(ex, S, sd[0], sd[1], sd[2], ex.name, _log or (lambda s: None), o)
+    LAST.update(info=info, ex=ex)
+    return y, SR
 
 
 # -------------------------------------------------------------- measurements
@@ -1161,31 +1341,32 @@ def main() -> None:
     paths: dict[str, list[Path]] = {}
     seg_notes: dict[str, str] = {}
     for ex_i, ((name, take, a_s, b_s, kind), settings) in enumerate(jobs):
-        ex = make_excerpt(takes[take], name, a_s, b_s, kind)
+        ex0 = make_excerpt(takes[take], name, a_s, b_s, kind)
+        ex = ex0
         is_long = name.startswith("long")
         t_ = time.time()
-        segment(ex, min_len=4.0 if is_long else 3.0, max_secs=14 if is_long else 7, cap_s=CAP_LONG_S if is_long else CAP_S)
+        ex = segmented(ex0, 1.0)
         seg_notes[name] = ex.seg_note
         log(f"\n{name} ({kind}, {ex.n / SR:.0f}s): {len(ex.labels)} sections, {ex.seg_note} ({time.time() - t_:.1f}s)")
         for i, l in enumerate(ex.labels):
             log(f"  section {i}: {ex.bounds[i] / SR:6.1f}-{ex.bounds[i + 1] / SR:6.1f}s {l['label']:8s} voiced {l['voiced']:.2f} hits/s {l['rate']:.1f} flat {l['flat']:.2f}")
-        orig, _ = render.for_listening(ex.x.copy(), SR)
+        orig, _ = audio_render.for_listening(ex.x.copy(), SR)
         orig_wav = WORK / f"{name}.orig.wav"
         wavfile.write(orig_wav, SR, orig.astype(np.float32))
         for sname in (settings if not args.quick else settings[:1]):
-            S = SETTINGS[sname]
             t_ = time.time()
             log(f"  render {sname}")
-            y, info = render_piece(ex, S, args.seed, ex_i, SETTINGS_ORDER.index(sname), name, log)
+            y, _ = render(GOLDEN / f"{take}.wav", SPEC.start(sname), (args.seed, ex_i, SETTINGS_ORDER.index(sname)), _ex=ex0, _log=log)
+            info = LAST["info"]
             dt = time.time() - t_
-            wav, gain = render.for_listening(finish(y), SR)
+            wav, gain = audio_render.for_listening(finish(y), SR)
             peak = float(np.max(np.abs(wav)))
             p = OUT / f"{name}__{sname}.wav"
             wavfile.write(p, SR, wav.astype(np.float32))
             paths.setdefault(name, []).append(p)
             mt = metrics(orig, wav, orig_wav, p)
             res = dict(file=p.name, setting=sname, excerpt=name, secs=dt, peak=peak, nan=bool(np.isnan(wav).any()),
-                       lufs=render.lufs(wav, SR), hf8=hf_share(wav), sections=info, n=ex.n, **mt)
+                       lufs=audio_render.lufs(wav, SR), hf8=hf_share(wav), sections=info, n=ex.n, **mt)
             results.append(res)
             log(f"  -> {p.name}: {dt:.1f}s, peak {peak:.3f}, LUFS {res['lufs']:.1f}, >8k {res['hf8'] * 100:.2f}%, >12k {mt['hf12'] * 100:.3f}%, "
                 f"loudness r {mt['dyn_r']:.2f} (evidence {mt['ev_loud_r']:.2f}), centroid r {mt['cent_r']:.2f}, centroid {mt['cent_ren']:.0f} Hz vs take {mt['cent_take']:.0f} (x{mt['cent_ratio']:.2f}), dead {mt['dead'] * 100:.0f}%, "
