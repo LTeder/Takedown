@@ -37,6 +37,8 @@ SR = 48000
 OUT = world_api.ROOT / "out" / "workbench" / "prepared"
 GRIDS = {"off": 0.0, "1/4": 1.0, "1/8": 0.5, "1/16": 0.25, "1/8T": 1 / 3, "1/16T": 1 / 6}  # in beats
 MIN_S, MAX_S = 2.0, 90.0
+MAX_READ_S = 120.0  # the take as read (after speed): what a world renders
+SPEEDS = (0.25, 4.0)
 HERE = Path(__file__).resolve().parent
 # the code that was imported (this file and what it reads through), not whatever is on disk later
 CODE = hashlib.blake2b("".join(world_api.file_key(HERE / f) for f in ("take_prep.py", "world_api.py", "render.py")).encode(), digest_size=10).hexdigest()
@@ -54,7 +56,7 @@ class Prep:
     strength: float = 1.0  # 0..1, how far onsets move toward the grid
     swing: float = 0.0  # 0..0.5 of a grid step, on every second line
     bpm: float = 0.0  # 0 finds the tempo from the onsets
-    speed: float = 1.0  # 0.5..2, faster without changing pitch
+    speed: float = 1.0  # SPEEDS, faster without changing pitch
     transpose: float = 0.0  # semitones, -12..12, without changing speed
 
     def check(self, length_s: float) -> Prep:
@@ -64,10 +66,12 @@ class Prep:
             raise ValueError(f"crop to between {MIN_S:.0f} and {MAX_S:.0f} s (asked {self.end - self.start:.1f} s)")
         if self.grid not in GRIDS:
             raise ValueError(f"grid {self.grid!r} is not one of {list(GRIDS)}")
-        for name, v, lo, hi in [("strength", self.strength, 0, 1), ("swing", self.swing, 0, 0.5), ("speed", self.speed, 0.5, 2),
+        for name, v, lo, hi in [("strength", self.strength, 0, 1), ("swing", self.swing, 0, 0.5), ("speed", self.speed, *SPEEDS),
                                 ("transpose", self.transpose, -12, 12)]:
             if not (np.isfinite(v) and lo <= v <= hi):
                 raise ValueError(f"{name} {v} is outside {lo} to {hi}")
+        if (self.end - self.start) / self.speed > MAX_READ_S + 1e-6:
+            raise ValueError(f"at {self.speed:.2f}× the stretch would last {(self.end - self.start) / self.speed:.0f} s: crop it to {MAX_READ_S * self.speed:.0f} s or less")
         if not (self.bpm == 0 or 40 <= self.bpm <= 240):
             raise ValueError(f"bpm {self.bpm} is outside 40 to 240 (0 finds it)")
         return self
@@ -146,8 +150,8 @@ def grid_times(onsets: np.ndarray, step: float, swing: float, dur: float, beat: 
     lines = ph + k * step
     return lines + (np.where(k % 2 == 1, swing * step, 0.0) if straight else 0.0)
 
-def quantise(x: np.ndarray, onsets: np.ndarray, grid: np.ndarray, strength: float) -> tuple[np.ndarray, float]:
-    """Move each onset's slice toward its nearest grid line. Returns the audio and the median move in ms.
+def quantise(x: np.ndarray, onsets: np.ndarray, grid: np.ndarray, strength: float) -> tuple[np.ndarray, float, np.ndarray]:
+    """Move each onset's slice toward its nearest grid line. Returns the audio, the median move in ms, and where each onset went.
 
     A hit whose nearest line is the same as the hit before it (a flam, a double) is not cut off:
     it stays in that slice and moves with it. Slices keep their order; where one moves earlier it
@@ -155,7 +159,7 @@ def quantise(x: np.ndarray, onsets: np.ndarray, grid: np.ndarray, strength: floa
     actually moved, so strength 0 returns the take exactly as played.
     """
     if len(onsets) == 0 or strength == 0:
-        return x.copy(), 0.0
+        return x.copy(), 0.0, onsets.copy()
     idx = np.abs(grid[None, :] - onsets[:, None]).argmin(axis=1)
     lead = [0] + [i for i in range(1, len(onsets)) if idx[i] != idx[i - 1]]
     shift = strength * (grid[idx[lead]] - onsets[lead])
@@ -185,8 +189,8 @@ def quantise(x: np.ndarray, onsets: np.ndarray, grid: np.ndarray, strength: floa
             if not joined_after and (len(seg) < e - b or i + 1 < len(starts)):
                 seg[-f:] *= ramp[::-1]
         y[st : st + len(seg)] = seg
-    moved = np.abs(np.repeat(shift, np.diff(np.append(lead, len(onsets))))) * 1000
-    return y, float(np.median(moved))
+    each = np.repeat((starts - bounds) / SR, np.diff(np.append(lead, len(onsets))))  # where the audio really went
+    return y, float(np.median(np.abs(each) * 1000)), onsets + each
 
 def room_tone(x: np.ndarray, n: int) -> np.ndarray:
     """`n` samples of the take's quietest 200 ms that has signal, repeated with short crossfades."""
@@ -265,10 +269,11 @@ def prepare(source: Path, prep: Prep) -> tuple[Path, dict]:
         if bpm and len(onsets):
             step = 60.0 / bpm * GRIDS[prep.grid]
             lines = grid_times(onsets, step, prep.swing, len(x) / SR, beat=60.0 / bpm)
-            x, moved = quantise(x, onsets, lines, prep.strength)
+            x, moved, went = quantise(x, onsets, lines, prep.strength)
             info["median_move_ms"] = round(moved, 1)
             info["step_ms"] = round(step * 1000, 1)
             info["hits"] = [round(float(t), 3) for t in onsets]  # for the page to draw, in seconds into the crop
+            info["moved_to"] = [round(float(t), 3) for t in went]
             info["grid"] = [round(float(t), 3) for t in lines if 0 <= t <= len(x) / SR]
         else:
             info["note"] = "too few onsets to find a tempo: left as played"
@@ -316,10 +321,11 @@ def check() -> None:
     x = take(played, 3.0)
     grid = grid_times(played, step, 0.0, 3.0, beat=beat)
 
-    y, _ = quantise(x, played, grid, 0.0)
+    y, _, _ = quantise(x, played, grid, 0.0)
     assert np.array_equal(y, x), "strength 0 must leave the take exactly as played"
 
-    y, _ = quantise(x, played, grid, 1.0)
+    y, _, went = quantise(x, played, grid, 1.0)
+    assert np.all(np.diff(went) >= 0), "onsets keep their order"
     assert len(y) == len(x)
     found = bursts(y)
     assert len(found) == len(played), f"strength 1 lost hits: {len(played)} played, {len(found)} in the result"

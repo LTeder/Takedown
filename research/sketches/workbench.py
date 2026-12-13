@@ -7,8 +7,10 @@ take (the takes in data/golden/, or one recorded or loaded on the page, saved to
 crops it, reads it (speed, transpose, quantise: take_prep.py), and renders it through one of the
 sound worlds with that world's knobs (world_api.py), at -16 LUFS. Renders and prepared takes are
 cached by content, settings and the code that made them under out/workbench/. Presets the founder saves go to
-out/workbench/presets/<world>/<name>.json; every render, mark, preset and note is appended to
-out/workbench/session.jsonl, which is how Claude reads what he did.
+out/workbench/presets/<world>/<name>.json and the renders he keeps are copied to out/workbench/kept/
+with readable names; every render, keep, preset and note is appended to out/workbench/session.jsonl,
+which is how Claude reads what he did. `--out` puts all of it somewhere else (for testing beside a
+running session).
 
 Renders run one at a time: a world uses up to four threads, and the page only asks for the next
 render once the last has come back.
@@ -45,11 +47,19 @@ from worlds_page import level  # noqa: E402
 ROOT = world_api.ROOT
 GOLDEN = ROOT / "data" / "golden"
 TAKES = ROOT / "data" / "takes"
-OUT = ROOT / "out" / "workbench"
-RENDERS = OUT / "renders"
-PREVIEWS = OUT / "takes"
-PRESETS = OUT / "presets"
-LOG = OUT / "session.jsonl"
+OUT = RENDERS = PREVIEWS = PRESETS = KEPT = HEARS = LOG = Path()  # set by set_out()
+
+
+def set_out(out: Path) -> None:
+    """Where everything the workbench writes goes (takes recorded on the page still go to data/takes)."""
+    global OUT, RENDERS, PREVIEWS, PRESETS, KEPT, HEARS, LOG
+    OUT = out
+    RENDERS, PREVIEWS, PRESETS, KEPT, HEARS = out / "renders", out / "takes", out / "presets", out / "kept", out / "hears"
+    LOG = out / "session.jsonl"
+    take_prep.OUT = out / "prepared"
+
+
+set_out(ROOT / "out" / "workbench")
 WORLDS = ["strings", "loom", "router", "plate"]  # the order the page offers them: the founder's verdicts, best first
 PRESET_FORMAT = {"format": "takedown-preset", "version": 1}
 MAX_UPLOAD = 200 * 1024 * 1024
@@ -92,13 +102,16 @@ def preview(tid: str) -> tuple[Path, dict]:
     src = take_path(tid)
     k = world_api.file_key(src)
     wav, meta = PREVIEWS / f"{k}.wav", PREVIEWS / f"{k}.json"
-    if not (wav.exists() and meta.exists()):
+    def fresh() -> bool:  # an older preview has no gain, which the page needs to play a crop at the render's loudness
+        return wav.exists() and meta.exists() and "gain_db" in json.loads(meta.read_text())
+
+    if not fresh():
         with LOCK:
-            if not (wav.exists() and meta.exists()):
+            if not fresh():
                 x = take_prep.load(src)
-                y, _ = render.for_listening(x, take_prep.SR)
+                y, gain = render.for_listening(x, take_prep.SR)
                 take_prep.write(wav, y)
-                take_prep.write_text(meta, json.dumps({"seconds": len(x) / take_prep.SR, "peaks": take_prep.peaks(x)}))
+                take_prep.write_text(meta, json.dumps({"seconds": len(x) / take_prep.SR, "peaks": take_prep.peaks(x), "gain_db": round(gain, 2)}))
     return wav, json.loads(meta.read_text())
 
 
@@ -241,6 +254,91 @@ def write_wav(path: Path, y: np.ndarray, sr: int) -> None:
     tmp.replace(path)
 
 
+def hears(pid: str) -> dict:
+    """What a world hears in a prepared take: the onsets and pitch it reads (takedown analyze), and two stems
+    to play under it, a click on each onset and a sine on the voiced pitch (as eval/listen.py writes for a take)."""
+    if not re.fullmatch(r"[0-9a-f]{20}", pid):
+        raise ValueError("bad prepared take id")
+    wav = take_prep.OUT / f"{pid}.wav"
+    if not wav.is_file():
+        raise ValueError("that prepared take is gone: render again")
+    meta, clicks, sine = HEARS / f"{pid}.json", HEARS / f"{pid}.clicks.wav", HEARS / f"{pid}.sine.wav"
+    if not (meta.exists() and clicks.exists() and sine.exists()):
+        with LOCK:
+            if not (meta.exists() and clicks.exists() and sine.exists()):
+                fr, picked = world_api.analysis(wav)
+                sr, x = render.read_mono(wav)
+                n = len(x)
+                on = np.asarray(picked["time_s"], float) if len(picked) else np.zeros(0)
+                c = np.zeros(n)
+                tb = np.arange(int(0.012 * sr)) / sr
+                blip = 0.6 * np.sin(2 * np.pi * 2000 * tb) * np.exp(-tb / 0.003)
+                for t in on:
+                    a = int(t * sr)
+                    c[a : a + len(blip)] += blip[: max(0, n - a)]
+                ft = np.asarray(fr["time_s"], float)
+                f0 = np.where(np.asarray(fr["voiced"]) > 0, np.asarray(fr["f0_hz"], float), 0.0)
+                ts = np.arange(n) / sr
+                fs = np.interp(ts, ft, f0) if len(ft) else np.zeros(n)
+                on_v = np.interp(ts, ft, (f0 > 0).astype(float)) if len(ft) else np.zeros(n)
+                k = max(1, int(0.01 * sr))
+                env = np.convolve(on_v, np.ones(k) / k, mode="same")  # 10 ms ramps where voicing starts and stops
+                ph = 2 * np.pi * np.cumsum(np.where(fs > 0, fs, 0.0)) / sr
+                take_prep.write(clicks, c)
+                take_prep.write(sine, 0.3 * env * np.sin(ph))
+                step = 2  # 100 frames a second is plenty to draw
+                take_prep.write_text(meta, json.dumps({
+                    "seconds": n / sr, "onsets": [round(float(t), 3) for t in on],
+                    "f0": [[round(float(t), 3), round(float(f), 1)] for t, f in zip(ft[::step], f0[::step])],
+                }))
+    return {**json.loads(meta.read_text()), "clicks_url": f"/audio/hears/{pid}.clicks.wav", "sine_url": f"/audio/hears/{pid}.sine.wav"}
+
+
+def kept() -> list[dict]:
+    out = []
+    for p in sorted(KEPT.glob("*.json")):
+        try:
+            out.append(json.loads(p.read_text()))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def keep(req: dict) -> list[dict]:
+    """Copy a render to kept/ under a name that says what it is, or take it out again."""
+    rid = str(req.get("render", ""))
+    if not re.fullmatch(r"[0-9a-f]{20}", rid):
+        raise ValueError("no such render")
+    old = [d for d in kept() if d.get("id") == rid]
+    if req.get("keep") and old:  # already kept
+        return kept()
+    if not req.get("keep"):
+        for d in old:
+            for suffix in (".wav", ".json"):
+                (KEPT / (d["file"] + suffix)).unlink(missing_ok=True)
+    else:
+        if not ((RENDERS / f"{rid}.json").exists() and (RENDERS / f"{rid}.wav").exists()):
+            raise ValueError("that render's file is gone: render it again to keep it")
+        d = json.loads((RENDERS / f"{rid}.json").read_text())
+        name = WORLD[d["world"]].SPEC.name if d["world"] in WORLD else d["world"]
+        start = re.sub(r"[^A-Za-z0-9]+", "-", str(req.get("start", "")))[:40].strip("-")
+        stamp = datetime.now()
+        file = re.sub(r"-+", "-", f"{name}-{start}-{stamp:%Y-%m-%d-%H%M%S}-{rid[:6]}".replace(" ", "-")).lower()
+        KEPT.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(RENDERS / f"{rid}.wav", KEPT / f"{file}.wav")
+        take_prep.write_text(KEPT / f"{file}.json", json.dumps({**d, "file": file, "start": str(req.get("start", ""))[:80],
+                                                                 "kept": stamp.isoformat(timespec="seconds")}, indent=1) + "\n")
+    log("keep", render=rid, keep=bool(req.get("keep")))
+    return kept()
+
+
+def open_kept() -> None:
+    """Show the kept folder in Finder, Explorer or the desktop's file manager."""
+    KEPT.mkdir(parents=True, exist_ok=True)
+    cmd = {"darwin": ["open"], "win32": ["explorer"]}.get(sys.platform, ["xdg-open"])
+    subprocess.Popen([*cmd, str(KEPT)])
+
+
 def save_preset(req: dict) -> dict:
     wid = req.get("world")
     if wid not in WORLD:
@@ -323,16 +421,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"takes": [{k: v for k, v in t.items() if k != "path"} for t in takes()],
                                   "worlds": [{**WORLD[w].SPEC.to_json(), "status": STATUS[w]} if w in WORLD else
                                              {"id": w, "status": STATUS.get(w, "unknown")} for w in WORLDS],
-                                  "presets": presets(), "grids": list(take_prep.GRIDS),
-                                  "limits": {"min_s": take_prep.MIN_S, "max_s": take_prep.MAX_S}})
+                                  "presets": presets(), "grids": list(take_prep.GRIDS), "kept": kept(),
+                                  "limits": {"min_s": take_prep.MIN_S, "max_s": take_prep.MAX_S, "speeds": take_prep.SPEEDS,
+                                             "max_read_s": take_prep.MAX_READ_S}})
             if u.path == "/api/take":
                 _, meta = preview(q.get("id", ""))
                 return self.json({**meta, "url": "/audio/take?id=" + q.get("id", "")})
             if u.path == "/audio/take":
                 return self.file(preview(q.get("id", ""))[0])
+            if u.path == "/api/hears":
+                return self.json(hears(q.get("prepared", "")))
             m = re.fullmatch(r"/audio/(render|prepared)/([0-9a-f]{20})\.wav", u.path)
             if m:
-                return self.file((RENDERS if m[1] == "render" else take_prep.OUT) / f"{m[2]}.wav")
+                path = (RENDERS if m[1] == "render" else take_prep.OUT) / f"{m[2]}.wav"
+                if m[1] == "render" and not path.exists():  # a kept render outlives the render cache
+                    path = next((KEPT / (d["file"] + ".wav") for d in kept() if d.get("id") == m[2]), path)
+                return self.file(path)
+            m = re.fullmatch(r"/audio/hears/([0-9a-f]{20})\.(clicks|sine)\.wav", u.path)
+            if m:
+                return self.file(HEARS / f"{m[1]}.{m[2]}.wav")
             return self.json({"error": "not found"}, 404)
         except ValueError as e:
             return self.json({"error": str(e)}, 400)
@@ -366,6 +473,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"info": info, "url": f"/audio/prepared/{wav.stem}.wav"})
             if u.path == "/api/preset":
                 return self.json(save_preset(req))
+            if u.path == "/api/keep":
+                return self.json(keep(req))
+            if u.path == "/api/open-kept":
+                open_kept()
+                return self.json({"ok": True})
             if u.path == "/api/mark":
                 if req.get("verdict") not in ("yes", "close", "no", None):
                     raise ValueError("verdict is yes, close, no or none")
@@ -408,7 +520,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--no-warm", action="store_true", help="skip rendering each world once at start")
+    ap.add_argument("--out", type=Path, default=OUT, help="where renders, presets, kept renders and the log go (default %(default)s)")
     a = ap.parse_args()
+    set_out(a.out.resolve())
     sys.stdout.reconfigure(line_buffering=True)  # its lines show as they happen, also when logged to a file
     check_page()
     if not world_api.BIN.exists():

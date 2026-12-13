@@ -572,7 +572,7 @@ SPEC = WorldSpec(
                    "melody": SETTINGS[k].melody, "octave": SETTINGS[k].octave}
         for k in SETTINGS
     },
-)
+).tapered(bow="log", bright="log")
 
 
 SEED_BASE = 7  # the command line's seed; render seed 0 is this one

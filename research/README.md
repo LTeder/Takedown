@@ -129,16 +129,16 @@ uv run python sketches/world_plate.py      # likewise world_strings, world_loom,
 uv run python sketches/worlds_page.py      # then open out/sketches/worlds/page/index.html
 ```
 
-**`sketches/workbench.py`: the workbench.** A local page for shaping sounds: pick a take from `data/golden/`, record one in the browser or load a WAV (both saved to `data/takes/`, gitignored), crop it to 2 to 90 s, choose how it is read (speed, transpose, and quantise to a grid with a strength, a swing and a found or tapped tempo; `take_prep.py`), then render it through one of four worlds with that world's knobs, starting points and variation seed. It plays the render against the take, keeping the position when you switch, and keeps a history of renders to mark (would use, close, no, one of a kind) and save as presets.
+**`sketches/workbench.py`: the workbench.** A local page for shaping sounds: pick a take from `data/golden/`, record one in the browser or load a WAV (both saved to `data/takes/`, gitignored), crop it to 2 to 90 s, choose how it is read (speed, transpose, and quantise to a grid with a strength, a swing and a found or tapped tempo; `take_prep.py`), then render it through one of four worlds with that world's knobs, starting points and variation seed. It plays the raw stretch, the take as read, the render and the one before on one clock and at one loudness (switching keeps the moment, also across a speed or crop change), with a click on each hit and a sine on the pitch the world hears, drawn with the grid and where quantise moved each hit. Surprise me and Nearby search a world; renders worth keeping are copied to `out/workbench/kept/` (K), and knob settings worth reusing are saved as presets.
 
 ```bash
-uv run python sketches/workbench.py        # then open http://127.0.0.1:8790 (it serves only this machine)
+uv run python sketches/workbench.py        # then open http://127.0.0.1:8790 (it serves only this machine); --out DIR writes elsewhere
 ```
 
-- Every world module exposes `SPEC` (its knobs: label, plain-words help, range; one choice knob for its starting instrument; its named starting points) and `render(wav, knobs, seed)`; `world_api.py` defines both and caches the analysis by content. A starting point renders exactly what the world's command line renders for that setting.
+- Every world module exposes `SPEC` (its knobs: label, plain-words help, range and taper; one choice knob for its starting instrument; its named starting points) and `render(wav, knobs, seed)`; `world_api.py` defines both and caches the analysis by content. A starting point renders exactly what the world's command line renders for that setting.
 - Each world renders once at start so its compiled code is warm; a 25 s stretch then renders in 0.2 to 3.5 s. Renders run one at a time and are cached by take, settings and the world's code under `out/workbench/renders/`; prepared takes under `out/workbench/prepared/`.
 - `uv run python sketches/take_prep.py --check` checks quantise and swing on a synthetic take (no takes or CLI needed).
-- What the founder does is the data: `out/workbench/session.jsonl` logs every render (world, starting point, knobs, seed, take, reading), mark, preset and note; presets are JSON in `out/workbench/presets/<world>/` (`"format": "takedown-preset"`, version 1).
+- What the founder does is the data: `out/workbench/session.jsonl` logs every render (world, starting point, knobs, seed, take, reading), keep, preset and note; kept renders are copied to `out/workbench/kept/`; presets are JSON in `out/workbench/presets/<world>/` (`"format": "takedown-preset"`, version 1).
 
 **Measurement tools.**
 

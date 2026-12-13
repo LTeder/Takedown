@@ -7,11 +7,11 @@
 <style>
   :root {
     --bg: #fcfcfb; --panel: #f3f2ef; --ink: #0b0b0b; --ink2: #52514e; --line: #dcdbd6;
-    --wave: #8a8984; --accent: #2a78d6; --crop: #2a78d622; --yes: #008300; --close: #c98500; --no: #e34948;
+    --wave: #8a8984; --accent: #2a78d6; --crop: #2a78d622; --pitch: #c96d00; --keep: #c98500; --no: #e34948;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #1a1a19; --panel: #262624; --ink: #f0efec; --ink2: #c3c2b7; --line: #3a3a37;
-      --wave: #7d7c76; --accent: #3987e5; --crop: #3987e533; --yes: #2fa32f; --close: #c98500; --no: #e66767; }
+      --wave: #7d7c76; --accent: #3987e5; --crop: #3987e533; --pitch: #f0a040; --keep: #e0a020; --no: #e66767; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
@@ -23,15 +23,25 @@
   .small { font-size: 13px; }
   .panel { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 14px; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .gap { flex: 1; }
   button, select, input[type=number], input[type=text] { font: inherit; color: var(--ink); background: var(--panel);
     border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; }
   button { cursor: pointer; }
   button:hover { border-color: var(--ink2); }
-  button:disabled { opacity: .5; cursor: default; }
+  button:disabled { opacity: .45; cursor: default; }
   button.on { border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button.kept { background: var(--keep); color: #000; border-color: var(--keep); }
+  .seg { display: inline-flex; }
+  .seg button { border-radius: 0; margin-left: -1px; }
+  .seg button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; }
+  .seg button:last-child { border-radius: 0 8px 8px 0; }
   input[type=number] { width: 84px; }
-  canvas { width: 100%; height: 90px; display: block; border-radius: 8px; background: var(--panel); cursor: crosshair; margin-top: 8px; }
+  canvas { width: 100%; display: block; border-radius: 8px; background: var(--panel); margin-top: 8px; }
+  #wave { height: 90px; cursor: crosshair; }
+  #hears { height: 170px; }
+  .legend { font-size: 12px; color: var(--ink2); margin-top: 4px; }
+  .legend i { font-style: normal; font-weight: 700; }
   .knobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 18px; margin-top: 8px; }
   .knob label { display: flex; justify-content: space-between; font-weight: 600; font-size: 14px; }
   .knob label span { font-weight: 400; color: var(--ink2); font-variant-numeric: tabular-nums; }
@@ -40,42 +50,44 @@
   .knob.changed label { color: var(--accent); }
   .worlds { display: flex; gap: 8px; flex-wrap: wrap; }
   .transport { position: sticky; top: 0; z-index: 3; background: var(--bg); border-bottom: 1px solid var(--line); padding: 8px 0; }
-  #time { font-variant-numeric: tabular-nums; color: var(--ink2); margin-left: auto; }
-  #status { color: var(--ink2); font-size: 13px; min-height: 1.4em; }
+  #time { font-variant-numeric: tabular-nums; color: var(--ink2); min-width: 92px; text-align: right; }
+  #status { color: var(--ink2); font-size: 13px; min-height: 1.4em; margin-top: 4px; }
   #status.err { color: var(--no); }
-  .hist { display: grid; gap: 8px; margin-top: 8px; }
-  .h { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
+  .hist { display: grid; gap: 6px; margin-top: 8px; }
+  .h { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
   .h.cur { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-  .h .what { font-size: 14px; }
+  .h .what { font-size: 14px; min-width: 0; }
   .h .what b { font-weight: 600; }
+  .h .what .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .h .acts { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
   .h .acts button { padding: 2px 8px; font-size: 13px; }
-  .h .acts button.sel[data-v="yes"] { background: var(--yes); color: #fff; border-color: var(--yes); }
-  .h .acts button.sel[data-v="close"] { background: var(--close); color: #fff; border-color: var(--close); }
-  .h .acts button.sel[data-v="no"] { background: var(--no); color: #fff; border-color: var(--no); }
   .save { grid-column: 1 / -1; display: none; gap: 6px; }
   .save.open { display: flex; flex-wrap: wrap; }
   .save input[type=text] { flex: 1 1 200px; }
   textarea { width: 100%; min-height: 70px; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   #meter { width: 120px; height: 8px; background: var(--panel); border-radius: 4px; overflow: hidden; display: none; }
-  #meter div { height: 100%; width: 0; background: var(--yes); }
+  #meter div { height: 100%; width: 0; background: var(--accent); }
   kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, monospace; }
 </style>
 </head>
 <body>
 <main>
   <h1>Takedown workbench</h1>
-  <p>Pick or record a take, crop it, choose how it is read, then shape it through a sound world. Save what you like as a
-     preset; mark what you would use. Everything you render, mark and save is logged for Claude.</p>
+  <p>Pick or record a take, crop it, shape how it is read, then turn it into sound through a sound world. Keep the renders you
+     like and save the settings worth reusing as presets. Everything you render, keep and save is logged for Claude.</p>
 
   <div class="transport">
     <div class="row">
       <button id="play" class="primary">Play</button>
-      <button id="srcTake" title="Your take with the settings in section 2 (crop, quantise, speed, transpose), levelled like the render">Your take, as read</button>
-      <button id="srcRender" class="on" title="The render you selected">Render</button>
-      <button id="srcPrev" title="The render you heard before this one" disabled>Previous</button>
+      <span class="seg" title="What Play plays. Switching keeps the moment, also between your raw take and a sped-up or slowed one.">
+        <button id="srcRaw" data-src="raw">Raw</button><button id="srcRead" data-src="read">As read</button><button id="srcRender" data-src="render">Render</button><button id="srcPrev" data-src="prev">Previous</button>
+      </span>
+      <span id="overlays"><label class="small" title="A click on every hit the world hears, under As read, Render and Previous"><input type="checkbox" id="ovClicks"> clicks on hits</label>
+      <label class="small" title="A sine on the pitch the world hears, under As read, Render and Previous"><input type="checkbox" id="ovSine"> sine on pitch</label><span id="ovNote" class="small muted"></span></span>
       <label class="small"><input type="checkbox" id="loop" checked> loop</label>
-      <span id="time">0:00</span>
+      <span class="gap"></span>
+      <button id="keepCur" title="Keep this render: it is copied to the kept folder with a name that says what it is (K)">☆ Keep</button>
+      <span id="time"></span>
     </div>
     <div id="status"></div>
   </div>
@@ -104,10 +116,18 @@
       <span>Quantise to <select id="grid"></select></span>
       <span>Tempo <input type="number" id="bpm" min="0" max="240" step="0.5" placeholder="find"> BPM</span>
       <button id="tap" title="Tap along with your take: four taps or more">Tap</button>
+      <button id="half" title="Half the tempo (found or typed)">½×</button>
+      <button id="double" title="Double the tempo (found or typed)">2×</button>
       <span id="found" class="muted"></span>
     </div>
     <div class="knobs" id="prepKnobsB"></div>
-    <canvas id="readWave" width="2000" height="140" style="display:none; cursor:default" title="Your take as the sound world hears it; with quantise on, the grid lines"></canvas>
+    <canvas id="hears" width="2000" height="340" style="display:none" title="What the sound world hears in your take, as read"></canvas>
+    <div class="legend" id="hearsLegend" style="display:none">
+      What the world hears, as read: <i style="color:var(--accent)">▮</i> the hits it finds after shaping (<span id="nHits">0</span>) ·
+      <i style="color:var(--pitch)">—</i> the pitch it follows ·
+      <i style="color:var(--ink2)">∘→</i> where quantise moved your hits · faint lines: the grid.
+      Turn on “clicks on hits” and “sine on pitch” above to hear the same thing.
+    </div>
   </section>
 
   <section class="panel">
@@ -119,20 +139,34 @@
       <span>Start from <select id="start_pt"></select></span>
       <span title="Another random draw of the same settings: 0 is the starting point's own">Variation <input type="number" id="seed" min="0" max="99999" step="1" value="0"></span>
       <button id="dice" title="Another random draw of the same settings">🎲</button>
-      <button id="reset">Reset knobs to the starting point</button>
+      <button id="reset">Reset knobs</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="surprise" title="A random starting point, variation and every knob anywhere in its range; renders at once">🎲 Surprise me <kbd>S</kbd></button>
+      <label class="small"><input type="checkbox" id="anyWorld"> in any world</label>
+      <button id="nearby" title="Every knob moved a little at random from where it is, to look around a sound you like; renders at once">↝ Nearby <kbd>N</kbd></button>
+      <select id="nearSize" title="How far Nearby moves"><option value="0.03">a little</option><option value="0.07" selected>some</option><option value="0.15">a lot</option></select>
+      <span class="small muted">Good sounds sit in narrow places: Surprise me to find one, Nearby to look around it, Previous to go back.</span>
     </div>
     <div class="knobs" id="knobs"></div>
     <div class="row" style="margin-top:12px">
       <button id="render" class="primary">Render</button>
-      <button id="saveCur" title="Save the knobs of the render you are hearing, with a name and what you hear">Save as preset…</button>
+      <button id="saveCur" title="Save these knobs as a preset, with a name and what you hear">Save as preset…</button>
       <label class="small"><input type="checkbox" id="auto" checked> render when I let go of a knob</label>
     </div>
   </section>
 
   <section class="panel">
-    <h2>4. Renders</h2>
-    <p class="small">Newest first, kept when you reload. Load one to hear it and get its settings back. Save the ones worth keeping as presets: name them and say what you hear. A preset keeps the world's knobs, so it can be used on any take.</p>
+    <div class="row">
+      <h2 style="margin:0">4. Renders</h2>
+      <span class="seg"><button id="fAll" class="on">All</button><button id="fKept">Kept</button></span>
+      <span class="gap"></span>
+      <button id="openKept" title="Show the kept renders in a folder, to drag into Reaper">Open kept folder</button>
+    </div>
+    <p class="small" style="margin-top:6px">Newest first, kept when you reload. <kbd>,</kbd> and <kbd>.</kbd> step to the older and newer render; <kbd>K</kbd> keeps the one you hear.
+      A kept render is copied to <code>out/workbench/kept/</code> under a name that says what it is.</p>
     <div class="hist" id="hist"></div>
+    <div class="row" style="margin-top:8px"><button id="more" style="display:none"></button></div>
   </section>
 
   <section class="panel">
@@ -145,6 +179,7 @@
 const $ = id => document.getElementById(id);
 const mss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const KEY = "takedown-workbench";
 const say = (t, err) => { $("status").textContent = t; $("status").className = err ? "err" : ""; };
 
@@ -161,110 +196,184 @@ let take = null;              // { id, seconds, peaks, url }
 let crop = { start: 0, end: 25 };
 let world = null;             // world spec
 let knobs = {};               // current knob values
-let startName = "";           // starting point the knobs came from
+let startName = "";           // starting point (or preset) the knobs came from
 const PREP = [  // how the take is read: the sliders; grid and tempo are their own controls
-  { id: "speed", label: "Speed", help: "Faster or slower, pitch kept", lo: 0.5, hi: 2, step: 0.01, def: 1, fmt: v => v.toFixed(2) + "×" },
+  { id: "speed", label: "Speed", help: "Faster or slower, pitch kept", lo: 0.25, hi: 4, def: 1, taper: "log", fmt: v => v.toFixed(2) + "×" },
   { id: "transpose", label: "Transpose", help: "Your pitch moved, speed kept", lo: -12, hi: 12, step: 0.5, def: 0, fmt: v => (v > 0 ? "+" : "") + v + " semitones" },
   { id: "strength", label: "Quantise strength", help: "0% keeps your timing; 100% puts every hit on the grid", lo: 0, hi: 1, step: 0.05, def: 1, fmt: v => Math.round(v * 100) + "%", quant: true },
   { id: "swing", label: "Swing", help: "Makes every other grid step late, for a shuffle (not on triplet grids)", lo: 0, hi: 0.5, step: 0.01, def: 0, fmt: v => Math.round(v * 100) + "%", quant: true },
 ];
 let prepVals = Object.fromEntries(PREP.map(k => [k.id, k.def]));
-let history = [];             // renders this session, newest first: { id, url, prepared_url, world, knobs, seed, start, take, prep, verdict, unique }
+let history = [];             // renders, newest first
 let current = null, previous = null;
+let filter = "all", shown = 12;
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { localStorage.removeItem(KEY); }
 const save = () => {
   try {
     localStorage.setItem(KEY, JSON.stringify({ take: take && take.id, crop, prepVals, grid: $("grid").value, bpm: $("bpm").value, world: world && world.id,
-      knobs, start: $("start_pt").value, startName, seed: $("seed").value, history: history.slice(0, 60), current: current && current.id, previous: previous && previous.id }));
+      knobs, start: $("start_pt").value, startName, seed: $("seed").value, current: current && current.id,
+      history: history.slice(0, 300).map(h => ({ ...h, reading: h.reading && { ...h.reading, hits: undefined, moved_to: undefined, grid: undefined } })),
+      previous: previous && previous.id, source, clicks: $("ovClicks").checked, sine: $("ovSine").checked }));
   } catch (e) {}
 };
 
+// ---------------------------------------------------------------- knob travel: linear, log or cube
+function toPos(k, v) {
+  if (k.taper === "log") return Math.log(v / k.lo) / Math.log(k.hi / k.lo);
+  if (k.taper === "cube") return Math.cbrt((v - k.lo) / (k.hi - k.lo));
+  return (v - k.lo) / (k.hi - k.lo);
+}
+function fromPos(k, p) {
+  p = clamp(p, 0, 1);
+  let v = k.taper === "log" ? k.lo * Math.pow(k.hi / k.lo, p) : k.taper === "cube" ? k.lo + (k.hi - k.lo) * p ** 3 : k.lo + (k.hi - k.lo) * p;
+  v = k.kind === "int" ? Math.round(v) : k.step ? Math.round((v - k.lo) / k.step) * k.step + k.lo : +v.toPrecision(4);
+  return clamp(v, k.lo, k.hi);
+}
+
 // ---------------------------------------------------------------- audio
 const ctx = new (window.AudioContext || window.webkitAudioContext)();
+const limiter = ctx.createDynamicsCompressor();  // a safety net: matching loudness can lift a quiet crop
+limiter.threshold.value = -1; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.1;
+limiter.connect(ctx.destination);
 const buffers = new Map();
 async function buffer(url) {
   if (!buffers.has(url)) {
     const p = fetch(url).then(r => { if (!r.ok) throw new Error(r.status === 404 ? "that render's file is gone (render it again)" : "audio " + r.status); return r.arrayBuffer(); }).then(b => ctx.decodeAudioData(b));
     p.catch(() => buffers.delete(url));  // a failed load is tried again next time
     buffers.set(url, p);
-    if (buffers.size > 24) buffers.delete(buffers.keys().next().value);
+    if (buffers.size > 40) buffers.delete(buffers.keys().next().value);
   }
   return buffers.get(url);
 }
-let playing = null;   // { src, gain, buf, startedAt, offset, url, from, to }
-let source = "render"; // "take" | "render" | "prev" | "crop"
+const hearsCache = new Map();
+async function hearsOf(preparedUrl) {  // what the world hears in a prepared take: onsets, pitch, and the click and sine stems
+  const id = (preparedUrl || "").match(/([0-9a-f]{20})\.wav$/);
+  if (!id) return null;
+  if (!hearsCache.has(id[1])) {
+    const p = api("/api/hears?prepared=" + id[1]);
+    p.catch(() => hearsCache.delete(id[1]));
+    hearsCache.set(id[1], p);
+  }
+  return hearsCache.get(id[1]);
+}
+
+// One clock: a moment is "read time", seconds into the take as read (and into its render, which has the same length).
+// The raw stretch runs `speed` times longer, so its moment is read time times speed.
+let playing = null;   // { which, nodes: [{src, gain, kind}], startedAt, offset, from, to }
+let source = "render";
+let readingNow = null;  // the take as read with today's settings: { prepared_url, reading, prep }, from a render or a prepare
+function speedOf(which) {
+  const e = which === "read" ? readingNow : which === "prev" ? previous : which === "render" ? current : null;
+  return (e && e.prep && e.prep.speed) || 1;
+}
+function startOf(which) {  // where the source's second 0 sits in the take, in seconds
+  if (which === "raw") return crop.start;
+  const e = which === "read" ? readingNow : which === "prev" ? previous : current;
+  return (e && e.prep && e.prep.start) || 0;
+}
+function levelFor(which) {  // every source at the current render's loudness (renders are -16 LUFS unless held back from clipping)
+  const held = (current && current.held_back_db) || 0;
+  let db = -held;
+  if (which === "render") db = 0;
+  else if (which === "prev") db = ((previous && previous.held_back_db) || 0) - held;
+  else if (which === "raw" && take && readingNow && readingNow.reading && take.gain_db !== undefined) db = readingNow.reading.gain_db - take.gain_db - held;
+  return Math.pow(10, clamp(db, -30, 18) / 20);
+}
 function position() {
   if (!playing) return 0;
   const len = playing.to - playing.from, t = ctx.currentTime - playing.startedAt + playing.offset;
-  return $("loop").checked ? (t % len) : Math.min(t, len);
+  return playing.loop ? ((t % len) + len) % len : Math.min(t, len);
+}
+// the one clock: seconds into the whole take, from what is playing (its own speed and start, captured when it began)
+const takeTime = () => !playing ? 0 : playing.takeStart + position() * playing.speed;
+function plan(which) {  // what to play for a source: the main file, its loop span, and its overlay stems
+  if (which === "raw") return take ? { url: take.url, from: crop.start, to: crop.end } : null;
+  const e = which === "read" ? readingNow : which === "prev" ? previous : current;
+  if (!e) return null;
+  return { url: which === "read" ? e.prepared_url : e.url, from: 0, to: null, overlay: e.prepared_url };
 }
 function stopPlay() {
-  if (!playing) return 0;
-  const p = position(), g = playing.gain, s = playing.src;
-  g.gain.cancelScheduledValues(ctx.currentTime);
-  g.gain.setValueAtTime(g.gain.value, ctx.currentTime);
-  g.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.012);
-  s.stop(ctx.currentTime + 0.015);
+  if (!playing) return;
+  const t = ctx.currentTime;
+  for (const n of playing.nodes) {
+    n.gain.gain.cancelScheduledValues(t); n.gain.gain.setValueAtTime(n.gain.gain.value, t); n.gain.gain.linearRampToValueAtTime(0, t + 0.012);
+    n.src.stop(t + 0.015);
+  }
   playing = null;
   $("play").textContent = "Play";
-  return p;
 }
-async function startPlay(url, offset, from = 0, to = null) {
-  const buf = await buffer(url);
+function overlayLevel(kind) { return kind === "clicks" ? ($("ovClicks").checked ? 0.8 : 0) : kind === "sine" ? ($("ovSine").checked ? 0.8 : 0) : 1; }
+let playAsk = 0;
+async function startPlay(which, offset) {
+  const p = plan(which);
+  if (!p) return;
+  const ask = ++playAsk;
+  const main = await buffer(p.url);
+  let over = [];
+  if (p.overlay && ($("ovClicks").checked || $("ovSine").checked)) {
+    try {
+      const h = await hearsOf(p.overlay);
+      over = [["clicks", await buffer(h.clicks_url)], ["sine", await buffer(h.sine_url)]];
+    } catch (e) { over = []; say("The clicks and sine could not be made for this one: " + e.message, true); }
+  }
+  if (ask !== playAsk) return;  // a later choice won
   await ctx.resume();
   stopPlay();
-  const end = to === null ? buf.duration : Math.min(to, buf.duration);
-  const len = Math.max(0.05, end - from);
-  offset = ((offset % len) + len) % len;
-  const src = ctx.createBufferSource(), gain = ctx.createGain();
-  src.buffer = buf;
-  src.loop = $("loop").checked;
-  src.loopStart = from; src.loopEnd = end;
-  src.connect(gain).connect(ctx.destination);
-  gain.gain.setValueAtTime(0, ctx.currentTime);
-  gain.gain.linearRampToValueAtTime(1, ctx.currentTime + 0.012);
-  src.start(0, from + offset, src.loop ? undefined : len - offset);
-  playing = { src, gain, startedAt: ctx.currentTime, offset, url, from, to: end };
-  src.onended = () => { if (playing && playing.src === src) { playing = null; $("play").textContent = "Play"; } };
+  const end = p.to === null ? main.duration : Math.min(p.to, main.duration);
+  const len = Math.max(0.05, end - p.from), loop = $("loop").checked;
+  offset = loop ? ((offset % len) + len) % len : clamp(offset, 0, len - 0.01);
+  const t0 = ctx.currentTime + 0.02, nodes = [];
+  for (const [kind, buf] of [["main", main], ...over]) {
+    const src = ctx.createBufferSource(), gain = ctx.createGain();
+    src.buffer = buf; src.loop = loop;
+    const e = kind === "main" ? end : Math.min(buf.duration, end);
+    src.loopStart = p.from; src.loopEnd = e;
+    src.connect(gain).connect(limiter);
+    gain.gain.setValueAtTime(0, t0); gain.gain.linearRampToValueAtTime(kind === "main" ? levelFor(which) : overlayLevel(kind), t0 + 0.012);
+    src.start(t0, p.from + offset, loop ? undefined : len - offset);
+    nodes.push({ src, gain, kind });
+  }
+  playing = { which, nodes, startedAt: t0, offset, from: p.from, to: end, loop, speed: speedOf(which), takeStart: startOf(which) };
+  nodes[0].src.onended = () => { if (playing && playing.nodes[0].src === nodes[0].src) { playing = null; $("play").textContent = "Play"; } };
   $("play").textContent = "Stop";
 }
-function urlFor(which) {
-  if (which === "take") return current ? current.prepared_url : null;
-  if (which === "prev") return previous ? previous.url : null;
-  return current ? current.url : null;
+function showSource() {
+  for (const b of document.querySelectorAll("[data-src]")) b.classList.toggle("on", b.dataset.src === source);
+  $("srcPrev").disabled = !previous; $("srcRender").disabled = !current; $("srcRead").disabled = !readingNow;
+  $("overlays").style.opacity = source === "raw" ? 0.45 : 1;
+  $("ovNote").textContent = source === "raw" ? "(not under Raw)" : "";
 }
-async function switchTo(which) {
-  source = which;
-  for (const [b, w] of [["srcTake", "take"], ["srcRender", "render"], ["srcPrev", "prev"]]) $(b).classList.toggle("on", w === which);
-  const url = urlFor(which);
-  if (playing && url) { const p = position(); await startPlay(url, p); }
+async function switchTo(which) {  // keeps the moment: the same second of the take, whatever the speed or crop
+  if (!plan(which)) return;
+  const t = takeTime(), was = !!playing;
+  source = which; showSource(); save();
+  if (was) {
+    try { await startPlay(which, (t - startOf(which)) / speedOf(which)); } catch (e) { say("Could not play: " + e.message, true); }
+  }
 }
 $("play").onclick = async () => {
   if (playing) { stopPlay(); return; }
-  const url = urlFor(source);
-  if (!url) { say("Render something first (or use “Hear this stretch as played”)."); return; }
-  try { await startPlay(url, 0); } catch (e) { say("Could not play: " + e.message, true); }
+  if (!plan(source)) { if (source !== "raw" && take) source = "raw"; else return say("Nothing to play yet."); showSource(); }
+  try { await startPlay(source, 0); } catch (e) { say("Could not play: " + e.message, true); }
 };
-$("srcTake").onclick = () => switchTo("take");
-$("loop").onchange = async () => {  // takes effect at once, from where it is
+for (const b of document.querySelectorAll("[data-src]")) b.onclick = () => switchTo(b.dataset.src);
+$("playCrop").onclick = async () => { source = "raw"; showSource(); try { await startPlay("raw", 0); } catch (e) { say("Could not play: " + e.message, true); } };
+async function restartHere() { if (playing) { const w = playing.which; await startPlay(w, position()); } }
+$("loop").onchange = restartHere;
+for (const id of ["ovClicks", "ovSine"]) $(id).onchange = async () => {
+  save();
   if (!playing) return;
-  const p = position(), { url, from, to } = playing;
-  await startPlay(url, p, from, to === null ? null : to);
+  const kind = id === "ovClicks" ? "clicks" : "sine", n = playing.nodes.find(n => n.kind === kind);
+  if (n) { n.gain.gain.cancelScheduledValues(ctx.currentTime); n.gain.gain.setTargetAtTime(overlayLevel(kind), ctx.currentTime, 0.01); }
+  else if ($(id).checked) await restartHere();  // the stems were not loaded: start them in step
 };
-$("srcRender").onclick = () => switchTo("render");
-$("srcPrev").onclick = () => switchTo("prev");
-$("playCrop").onclick = async () => {
-  if (!take) return;
-  source = "crop";
-  for (const b of ["srcTake", "srcRender", "srcPrev"]) $(b).classList.remove("on");
-  try { await startPlay(take.url, 0, crop.start, crop.end); } catch (e) { say("Could not play: " + e.message, true); }
-};
-(function tick() {
+function tick() {
   $("time").textContent = playing ? mss(position()) + " / " + mss(playing.to - playing.from) : "";
-  drawWave();
+  drawWave(); drawHears();
   requestAnimationFrame(tick);
-})();
+}
+requestAnimationFrame(tick);  // the first frame comes after the whole script has run
 
 // ---------------------------------------------------------------- take and crop
 const cv = $("wave"), g2 = cv.getContext("2d");
@@ -277,33 +386,7 @@ function drawWave() {
   take.peaks.forEach(([lo, hi], i) => { const y0 = H / 2 - hi * H * 0.45, y1 = H / 2 - lo * H * 0.45; g2.fillRect(i / n * W, y0, Math.max(1, W / n), Math.max(1, y1 - y0)); });
   g2.fillStyle = css("--accent");
   g2.fillRect(x(crop.start) - 2, 0, 4, H); g2.fillRect(x(crop.end) - 2, 0, 4, H);
-  if (playing && source === "crop") g2.fillRect(x(crop.start + position()), 0, 2, H);
-  drawRead();
-}
-// the stretch as read: the prepared take of the current render, its grid, and the playhead when it plays
-const rv = $("readWave"), g3 = rv.getContext("2d");
-let readPeaks = null;  // { url, peaks, seconds }
-async function loadRead() {
-  if (!current) { rv.style.display = "none"; return; }
-  const url = current.prepared_url;
-  if (readPeaks && readPeaks.url === url) return;
-  try {
-    const b = await buffer(url), d = b.getChannelData(0), n = 1000, k = Math.max(1, Math.floor(d.length / n)), pk = [];
-    let top = 1e-9;
-    for (let i = 0; i < n; i++) { let lo = 0, hi = 0; for (let j = i * k; j < Math.min(d.length, (i + 1) * k); j++) { const v = d[j]; if (v < lo) lo = v; if (v > hi) hi = v; } pk.push([lo, hi]); top = Math.max(top, -lo, hi); }
-    readPeaks = { url, peaks: pk.map(([a, c]) => [a / top, c / top]), seconds: b.duration };
-    rv.style.display = "block";
-  } catch (e) { rv.style.display = "none"; }
-}
-function drawRead() {
-  if (!readPeaks || !current || current.prepared_url !== readPeaks.url) return;
-  const W = rv.width, H = rv.height, n = readPeaks.peaks.length, sp = current.prep.speed || 1, d = readPeaks.seconds;
-  g3.clearRect(0, 0, W, H);
-  const r = current.reading || {};
-  if (r.grid) { g3.fillStyle = css("--accent"); g3.globalAlpha = 0.4; for (const t of r.grid) g3.fillRect(t / sp / d * W - 1, 0, 2, H); g3.globalAlpha = 1; }
-  g3.fillStyle = css("--wave");
-  readPeaks.peaks.forEach(([lo, hi], i) => { const y0 = H / 2 - hi * H * 0.45, y1 = H / 2 - lo * H * 0.45; g3.fillRect(i / n * W, y0, Math.max(1, W / n), Math.max(1, y1 - y0)); });
-  if (playing && playing.url === readPeaks.url) { g3.fillStyle = css("--ink"); g3.fillRect(position() / d * W, 0, 3, H); }
+  if (playing && playing.which === "raw") { g2.fillStyle = css("--ink"); g2.fillRect(x(takeTime()) - 1, 0, 3, H); }
 }
 function setCrop(a, b) {
   const L = S.limits, d = take.seconds;
@@ -312,7 +395,7 @@ function setCrop(a, b) {
   crop = { start: Math.round(a * 10) / 10, end: Math.min(d, Math.round(b * 10) / 10) };  // never past the take's end
   $("start").value = crop.start; $("end").value = crop.end;
   $("cropLen").textContent = (crop.end - crop.start).toFixed(1) + " s" + (crop.end - crop.start > 40 ? " (long stretches render slower)" : "");
-  save();
+  if (!drag) save();  // a drag saves once, when it ends
 }
 let drag = null;
 cv.onmousedown = e => {
@@ -324,15 +407,15 @@ cv.onmousedown = e => {
 };
 window.addEventListener("mousemove", e => {
   if (!drag || !take) return;
-  const r = cv.getBoundingClientRect(), t = Math.max(0, Math.min(take.seconds, (e.clientX - r.left) / r.width * take.seconds));
+  const r = cv.getBoundingClientRect(), t = clamp((e.clientX - r.left) / r.width * take.seconds, 0, take.seconds);
   if (drag.edge === "start") setCrop(Math.min(t, crop.end - S.limits.min_s), crop.end);
   else if (drag.edge === "end") setCrop(crop.start, Math.max(t, crop.start + S.limits.min_s));
-  else if (drag.edge === "move") { const dt = t - drag.at, w = drag.b - drag.a; const a = Math.max(0, Math.min(take.seconds - w, drag.a + dt)); setCrop(a, a + w); }
+  else if (drag.edge === "move") { const dt = t - drag.at, w = drag.b - drag.a; const a = clamp(drag.a + dt, 0, take.seconds - w); setCrop(a, a + w); }
   else setCrop(Math.min(drag.at, t), Math.max(drag.at, t));
 });
-window.addEventListener("mouseup", () => { if (drag) { drag = null; changed(); } });
-$("start").onchange = () => { setCrop(+$("start").value, crop.end); changed(); };
-$("end").onchange = () => { setCrop(crop.start, +$("end").value); changed(); };
+window.addEventListener("mouseup", () => { if (drag) { drag = null; prepChanged(); } });
+$("start").onchange = () => { setCrop(+$("start").value, crop.end); prepChanged(); };
+$("end").onchange = () => { setCrop(crop.start, +$("end").value); prepChanged(); };
 
 let takeAsk = 0;
 async function pickTake(id, keepCrop) {
@@ -342,11 +425,11 @@ async function pickTake(id, keepCrop) {
   if (ask !== takeAsk) return;  // a later choice won
   take = { id, ...d };
   $("take").value = id;
-  if (keepCrop && keepCrop.end <= take.seconds) setCrop(keepCrop.start, keepCrop.end);
+  if (keepCrop && keepCrop.end <= take.seconds + 0.05) setCrop(keepCrop.start, keepCrop.end);
   else setCrop(0, Math.min(25, take.seconds));
   say("");
 }
-$("take").onchange = () => pickTake($("take").value).then(changed).catch(e => say(e.message, true));
+$("take").onchange = () => pickTake($("take").value).then(prepChanged).catch(e => say(e.message, true));
 
 // recording: raw samples from the microphone, no browser processing, sent as a 16-bit WAV
 let rec = null;
@@ -366,12 +449,12 @@ $("rec").onclick = async () => {
     const { chunks } = rec; rec = null;
     $("rec").textContent = "● Record"; $("meter").style.display = "none";
     const secs = chunks.reduce((a, c) => a + c.length, 0) / ctx.sampleRate;
-    if (secs < 1) { say("That was under a second: nothing saved."); return; }
+    if (secs < S.limits.min_s) { say("That was under " + S.limits.min_s + " s: nothing saved."); return; }
     say("Saving the take (" + secs.toFixed(1) + " s)…");
     try {
       const r = await fetch("/api/upload", { method: "POST", headers: { "X-Name": "recording" }, body: wavBytes(chunks, ctx.sampleRate) });
       const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.statusText);
-      await refreshState(); await pickTake(d.id); changed();
+      await refreshState(); await pickTake(d.id); prepChanged();
       say("Recorded " + secs.toFixed(1) + " s. Choose a stretch, then render.");
     } catch (e) { say("Could not save the recording: " + e.message, true); }
     return;
@@ -387,7 +470,7 @@ $("rec").onclick = async () => {
       chunks.push(e.data);
       let pk = 0; for (const s of e.data) pk = Math.max(pk, Math.abs(s));
       $("meter").firstElementChild.style.width = Math.min(100, pk * 100) + "%";
-      $("meter").firstElementChild.style.background = pk > 0.98 ? css("--no") : css("--yes");
+      $("meter").firstElementChild.style.background = pk > 0.98 ? css("--no") : css("--accent");
     };
     srcNode.connect(node);
     rec = { stream, node, srcNode, chunks };
@@ -403,35 +486,39 @@ $("file").onchange = async () => {
   try {
     const r = await fetch("/api/upload", { method: "POST", headers: { "X-Name": f.name.replace(/\.wav$/i, "") }, body: await f.arrayBuffer() });
     const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.statusText);
-    await refreshState(); await pickTake(d.id); changed();
+    await refreshState(); await pickTake(d.id); prepChanged();
     say("Loaded " + f.name + ".");
   } catch (e) { say("Could not load it: " + e.message, true); }
   $("file").value = "";
 };
 
-// ---------------------------------------------------------------- reading the take
+// ---------------------------------------------------------------- sliders
+const UNITS = { st: "semitones", oct: "octaves" };
+const fmtNum = (v, k) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) + (k.unit ? " " + (UNITS[k.unit] || k.unit) : "");
 function slider(spec, value, onInput, onCommit) {
   const box = document.createElement("div"); box.className = "knob";
   const lab = document.createElement("label"), val = document.createElement("span");
   lab.textContent = spec.label; lab.append(val);
   const r = document.createElement("input"); r.type = "range";
-  r.min = spec.lo; r.max = spec.hi; r.step = spec.step || (spec.kind === "int" ? 1 : "any"); r.value = value;  // "any": a starting point's exact value is kept
+  const mapped = spec.taper && spec.taper !== "lin";  // tapered knobs travel 0..1 and map to the range
+  if (mapped) { r.min = 0; r.max = 1; r.step = "any"; } else { r.min = spec.lo; r.max = spec.hi; r.step = spec.step || (spec.kind === "int" ? 1 : "any"); }
   const help = document.createElement("div"); help.className = "help"; help.textContent = spec.help || "";
   const show = v => { val.textContent = spec.fmt ? spec.fmt(v) : fmtNum(v, spec); };
-  show(+r.value);
-  r.oninput = () => { show(+r.value); onInput(+r.value, box); };
-  r.onchange = () => onCommit(+r.value);
-  r.ondblclick = () => {  // back to the starting point's value
-    r.value = spec.def !== undefined ? spec.def : spec.default; r.oninput(); r.onchange(); };
+  let v = value;
+  const set = x => { v = x; r.value = mapped ? toPos(spec, x) : x; show(x); };
+  set(value);
+  r.oninput = () => { v = mapped ? fromPos(spec, +r.value) : +r.value; show(v); onInput(v, box); };
+  r.onchange = () => onCommit(v);
+  r.ondblclick = () => { const d = spec.def !== undefined ? spec.def : spec.default; set(d); onInput(d, box); onCommit(d); };  // back to the starting point
   box.append(lab, r, help);
   return box;
 }
-const UNITS = { st: "semitones", oct: "octaves" };
-const fmtNum = (v, k) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) + (k.unit ? " " + (UNITS[k.unit] || k.unit) : "");
+
+// ---------------------------------------------------------------- reading the take
 function drawPrep() {
   $("prepKnobsA").textContent = ""; $("prepKnobsB").textContent = "";
   for (const k of PREP) {
-    const el = slider(k, prepVals[k.id], v => { prepVals[k.id] = v; }, () => { save(); if (!k.quant || $("grid").value !== "off") changed(); });
+    const el = slider(k, prepVals[k.id], v => { prepVals[k.id] = v; }, () => { if (!k.quant || $("grid").value !== "off") prepChanged(); else save(); });
     if (k.quant) el.dataset.quant = "1";
     $(k.quant ? "prepKnobsB" : "prepKnobsA").append(el);
   }
@@ -440,7 +527,7 @@ function drawPrep() {
 function quantOn() {
   const on = $("grid").value !== "off";
   for (const el of document.querySelectorAll("[data-quant]")) { el.style.opacity = on ? 1 : 0.45; el.title = on ? "" : "Choose a grid to quantise"; }
-  $("bpm").disabled = $("tap").disabled = !on;
+  for (const id of ["bpm", "tap", "half", "double"]) $(id).disabled = !on;
 }
 let taps = [];
 $("tap").onclick = () => {
@@ -451,13 +538,96 @@ $("tap").onclick = () => {
     $("bpm").value = (Math.round(120 / d) / 2).toFixed(1);
     $("found").textContent = "tapped";
     save();
+    clearTimeout(tapRender); tapRender = setTimeout(prepChanged, 1500);  // renders once you stop tapping
   }
 };
-$("bpm").onchange = () => { save(); changed(); };
-$("grid").onchange = () => { quantOn(); save(); changed(); };
+let tapRender = 0;
+function scaleTempo(f) {
+  const now = +$("bpm").value || (current && current.reading && current.reading.bpm) || 0;
+  if (!now) return say("No tempo yet: quantise once to find it, or tap it.");
+  $("bpm").value = clamp(Math.round(now * f * 2) / 2, 40, 240); prepChanged();
+}
+$("half").onclick = () => scaleTempo(0.5);
+$("double").onclick = () => scaleTempo(2);
+$("bpm").onchange = prepChanged;
+$("grid").onchange = () => { quantOn(); prepChanged(); };
+let readAsk = 0;
+async function refreshReading() {
+  if (!take) return;
+  const ask = ++readAsk, pr = prep();
+  try {
+    const d = await api("/api/prepare", { take: take.id, prep: pr });
+    if (ask !== readAsk) return;
+    const was = playing && playing.which === "read" ? readingNow && readingNow.prepared_url : null;
+    readingNow = { prepared_url: d.url, reading: d.info, prep: pr };
+    showReading(d.info); loadHears(); showSource();
+    if (was !== null && was !== d.url) await switchTo("read");
+  } catch (e) { if (ask === readAsk) say(e.message, true); }
+}
+function prepChanged() { save(); refreshReading(); changed(); }
 function prep() {
   const grid = $("grid").value, bpm = +$("bpm").value || 0;
-  return { start: crop.start, end: crop.end, grid, strength: prepVals.strength, swing: prepVals.swing, bpm: Math.max(0, bpm), speed: prepVals.speed, transpose: prepVals.transpose };
+  return { start: crop.start, end: crop.end, grid, strength: prepVals.strength, swing: prepVals.swing, bpm: clamp(bpm, 0, 240), speed: prepVals.speed, transpose: prepVals.transpose };
+}
+function showReading(r) {
+  r = r || {};
+  let t = r.note || "";
+  if (r.bpm) t = r.onsets + " hits in your stretch, " + (r.bpm_found ? "tempo found: " : "tempo ") + r.bpm + " BPM" + (r.median_move_ms !== undefined ? ", hits moved " + r.median_move_ms + " ms (median)" : "");
+  if (r.onsets !== undefined && r.onsets < 4) t = "Only " + r.onsets + " hits in this stretch: little to quantise. " + t;
+  if (r.step_ms && r.median_move_ms > r.step_ms / 4) t += ". Your timing drifts against one tempo here: a shorter stretch, a tapped tempo, or ½× / 2× fits better";
+  $("found").textContent = t;
+}
+
+// what the world hears: the take as read, the hits and pitch the analyser finds in it, the grid, and how hits moved
+const hv = $("hears"), g3 = hv.getContext("2d");
+let hearsView = null;  // { url, peaks, seconds, hears }
+let hearsAsk = 0;
+async function loadHears() {
+  if (!readingNow) { hv.style.display = $("hearsLegend").style.display = "none"; return; }
+  const url = readingNow.prepared_url;
+  if (hearsView && hearsView.url === url) return;
+  const ask = ++hearsAsk;
+  try {
+    const [b, h] = await Promise.all([buffer(url), hearsOf(url)]);
+    if (ask !== hearsAsk) return;
+    const d = b.getChannelData(0), n = 1000, k = Math.max(1, Math.floor(d.length / n)), pk = [];
+    let top = 1e-9;
+    for (let i = 0; i < n; i++) { let lo = 0, hi = 0; for (let j = i * k; j < Math.min(d.length, (i + 1) * k); j++) { const v = d[j]; if (v < lo) lo = v; if (v > hi) hi = v; } pk.push([lo, hi]); top = Math.max(top, -lo, hi); }
+    hearsView = { url, peaks: pk.map(([a, c]) => [a / top, c / top]), seconds: b.duration, hears: h };
+    $("nHits").textContent = h.onsets.length;
+    hv.style.display = "block"; $("hearsLegend").style.display = "block";
+  } catch (e) { hv.style.display = $("hearsLegend").style.display = "none"; }
+}
+function drawHears() {
+  if (!hearsView || !readingNow || readingNow.prepared_url !== hearsView.url) return;
+  const W = hv.width, H = hv.height, n = hearsView.peaks.length, sp = readingNow.prep.speed || 1, d = hearsView.seconds, x = t => t / d * W;
+  const r = readingNow.reading || {}, h = hearsView.hears, top = 34, wy = H * 0.55, wh = H * 0.36;
+  g3.clearRect(0, 0, W, H);
+  g3.fillStyle = css("--accent");
+  if (r.grid) { g3.globalAlpha = 0.25; for (const t of r.grid) g3.fillRect(x(t / sp) - 1, top, 2, H - top); g3.globalAlpha = 1; }
+  g3.fillStyle = css("--wave");
+  hearsView.peaks.forEach(([lo, hi], i) => { g3.fillRect(i / n * W, wy - hi * wh, Math.max(1, W / n), Math.max(1, (hi - lo) * wh)); });
+  // where quantise moved your hits: a ring where each was played, a line to where it went
+  if (r.hits && r.moved_to) {
+    g3.strokeStyle = css("--ink2"); g3.lineWidth = 3;
+    r.hits.forEach((t, i) => {
+      const a = x(t / sp), b = x(r.moved_to[i] / sp);
+      g3.beginPath(); g3.arc(a, 14, 6, 0, 2 * Math.PI); g3.stroke();
+      g3.beginPath(); g3.moveTo(a, 14); g3.lineTo(b, 14); g3.lineTo(b, top); g3.stroke();
+    });
+  }
+  // the hits the world finds in the take as read
+  g3.fillStyle = css("--accent");
+  for (const t of h.onsets) g3.fillRect(x(t) - 2, H - 30, 5, 30);
+  // the pitch it follows, on a log scale from 50 Hz to 1 kHz, with C lines
+  const fy = f => top + (1 - Math.log(f / 50) / Math.log(1000 / 50)) * (H - top - 40);
+  g3.font = "20px system-ui"; g3.fillStyle = css("--ink2"); g3.globalAlpha = 0.6;
+  for (const [f, nm] of [[65.4, "C2"], [130.8, "C3"], [261.6, "C4"], [523.3, "C5"]]) { g3.fillRect(0, fy(f), W, 1); g3.fillText(nm, 6, fy(f) - 4); }
+  g3.globalAlpha = 1; g3.strokeStyle = css("--pitch"); g3.lineWidth = 4; g3.beginPath();
+  let pen = false;
+  for (const [t, f] of h.f0) { if (f > 0) { const px = x(t), py = fy(clamp(f, 50, 1000)); if (pen) g3.lineTo(px, py); else g3.moveTo(px, py); pen = true; } else pen = false; }
+  g3.stroke();
+  if (playing) { const t = (takeTime() - readingNow.prep.start) / sp; if (t >= 0 && t <= d) { g3.fillStyle = css("--ink"); g3.fillRect(x(t) - 1, 0, 3, H); } }
 }
 
 // ---------------------------------------------------------------- worlds
@@ -506,6 +676,7 @@ function base() {
   const v = $("start_pt").value;
   return v.startsWith("s:") ? world.starts[v.slice(2)] : ((S.presets[world.id] || []).find(p => p.name === v.slice(2)) || {}).knobs || {};
 }
+const differs = (a, b) => typeof a === "number" ? Math.abs(a - b) > 1e-6 * Math.max(1, Math.abs(b)) : a !== b;
 function drawKnobs() {
   const box = $("knobs"); box.textContent = "";
   const ref = base();
@@ -517,33 +688,56 @@ function drawKnobs() {
       const sel = document.createElement("select"); sel.style.width = "100%";
       for (const c of k.choices) { const o = document.createElement("option"); o.value = c; o.textContent = c.replace(/[_-]+/g, " "); sel.append(o); }
       sel.value = knobs[k.id];
-      sel.onchange = () => { knobs[k.id] = sel.value; d.classList.toggle("changed", sel.value !== ref[k.id]); changed(); };
+      sel.onchange = () => { knobs[k.id] = sel.value; d.classList.toggle("changed", differs(sel.value, ref[k.id])); changed(); };
       const help = document.createElement("div"); help.className = "help"; help.textContent = k.help;
-      d.classList.toggle("changed", knobs[k.id] !== ref[k.id]);
+      d.classList.toggle("changed", differs(knobs[k.id], ref[k.id]));
       d.append(lab, sel, help); box.append(d);
     } else {
-      const el = slider({ ...k, def: ref[k.id] }, knobs[k.id], (v, b) => { knobs[k.id] = v; b.classList.toggle("changed", Math.abs(v - ref[k.id]) > 1e-9); }, () => changed());
-      el.classList.toggle("changed", Math.abs(knobs[k.id] - ref[k.id]) > 1e-9);
+      const el = slider({ ...k, def: ref[k.id] }, knobs[k.id], (v, b) => { knobs[k.id] = v; b.classList.toggle("changed", differs(v, ref[k.id])); }, () => changed());
+      el.classList.toggle("changed", differs(knobs[k.id], ref[k.id]));
       box.append(el);
     }
   }
 }
 $("seed").onchange = () => changed();
 $("dice").onclick = () => { $("seed").value = Math.floor(Math.random() * 99999) + 1; changed(); };
+const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+$("surprise").onclick = () => {  // anywhere: a random starting point, variation and every knob
+  if ($("anyWorld").checked) { const ws = S.worlds.filter(w => w.knobs); pickWorld(ws[Math.floor(Math.random() * ws.length)].id); }
+  if (!world) return;
+  const names = Object.keys(world.starts), name = names[Math.floor(Math.random() * names.length)];
+  startName = name; $("start_pt").value = "s:" + name;
+  knobs = { ...world.starts[name] };
+  for (const k of world.knobs) {
+    if (k.id === "base") continue;
+    knobs[k.id] = k.kind === "choice" ? k.choices[Math.floor(Math.random() * k.choices.length)] : fromPos(k, Math.random());
+  }
+  $("seed").value = Math.floor(Math.random() * 99999) + 1;
+  drawKnobs(); save(); doRender("surprise");
+};
+$("nearby").onclick = () => {  // a small step from here in every direction at once
+  if (!world) return;
+  const size = +$("nearSize").value || 0.07;
+  for (const k of world.knobs) if (k.kind !== "choice") knobs[k.id] = fromPos(k, toPos(k, knobs[k.id]) + size * gauss());
+  drawKnobs(); save(); doRender("nearby");
+};
 
 // ---------------------------------------------------------------- rendering
 let busy = false, again = false;
-function changed() { save(); if ($("auto").checked && world && take) doRender(); }
-$("render").onclick = () => doRender();
+function changed() { save(); if ($("auto").checked && world && take) doRender(""); }
+$("render").onclick = () => doRender("");
 $("saveCur").onclick = () => {
   const f = document.querySelector(".h.cur .save");
   if (!f) { say("Render something first, then save it."); return; }
   f.classList.add("open"); f.scrollIntoView({ block: "center" }); f.querySelector("input").focus();
 };
-async function doRender() {
+let origin = "";  // how the knobs got here, for the render's label: "surprise", "nearby" or by hand
+async function doRender(how) {
   if (!world || !take) return;
+  if (how !== undefined) origin = how;
   if (busy) { again = true; return; }  // the latest settings render as soon as this one is back
   busy = true; again = false;
+  const made = origin; origin = "";
   $("render").disabled = true;
   const req = { take: take.id, prep: prep(), world: world.id, start: startName, knobs: { ...knobs }, seed: +$("seed").value || 0 };
   const t0 = performance.now();
@@ -551,30 +745,32 @@ async function doRender() {
   try {
     const d = await api("/api/render", req);
     await buffer(d.url);
-    const entry = { ...d, start: startName, verdict: null, unique: false };
+    const entry = { ...d, start: req.start, origin: made };
     const dup = history.findIndex(h => h.id === d.id);
     if (dup >= 0) history.splice(dup, 1);
     history.unshift(entry);
-    if (current && current.id !== d.id) previous = current;
-    current = entry;
+    await setCurrent(entry);
     showReading(d.reading);
-    loadRead();
     say((d.cached ? "Rendered before" : "Rendered in " + ((performance.now() - t0) / 1000).toFixed(1) + " s") + ". " + (playing ? "" : "Press Play (or Space)."));
-    drawHistory();
-    if (playing) await switchTo(source === "crop" ? "render" : source);
   } catch (e) { say("Render failed: " + e.message, true); }
   busy = false; $("render").disabled = false;
   if (again) doRender();
 }
-
-function showReading(r) {
-  r = r || {};
-  let t = r.note || "";
-  if (r.bpm) t = r.onsets + " hits found, " + (r.bpm_found ? "tempo found: " : "tempo ") + r.bpm + " BPM" + (r.median_move_ms !== undefined ? ", hits moved " + r.median_move_ms + " ms (median)" : "");
-  if (r.onsets !== undefined && r.onsets < 4) t = "Only " + r.onsets + " hits in this stretch: little to quantise. " + t;
-  if (r.step_ms && r.median_move_ms > r.step_ms / 4) t += ". Your timing drifts against one tempo here: a shorter stretch, or tapping the tempo, fits better";
-  $("found").textContent = t;
+async function setCurrent(h) {  // the render you hear; the one before becomes Previous; what is playing follows
+  const was = playing ? (plan(playing.which) || {}).url : null;
+  if (current && current.id !== h.id) previous = current;
+  current = h;
+  const same = (a, b) => JSON.stringify(a, Object.keys(a).sort()) === JSON.stringify(b, Object.keys(b).sort());
+  if (!readingNow || same(h.prep, prep())) {  // the reading shown follows the settings on screen, not an older render
+    readingNow = { prepared_url: h.prepared_url, reading: h.reading, prep: h.prep };
+    showReading(h.reading); loadHears();
+  }
+  drawHistory(); showSource(); showKeep();
+  if (playing && (plan(playing.which) || {}).url !== was) await switchTo(playing.which);
 }
+
+// ---------------------------------------------------------------- renders: history, keeping, presets
+const keptIds = () => new Set((S.kept || []).map(d => d.id));
 function startKnobs(wid, name) {  // a starting point's or a saved preset's knob values
   const spec = S.worlds.find(w => w.id === wid);
   if (spec && spec.starts && spec.starts[name]) return spec.starts[name];
@@ -584,37 +780,49 @@ function startKnobs(wid, name) {  // a starting point's or a saved preset's knob
 function describe(h) {
   const spec = S.worlds.find(w => w.id === h.world);
   const ref = startKnobs(h.world, h.start);
-  const diffs = spec ? spec.knobs.filter(k => ref && (k.kind === "choice" ? h.knobs[k.id] !== ref[k.id] : Math.abs(h.knobs[k.id] - ref[k.id]) > 1e-9))
+  const diffs = spec ? spec.knobs.filter(k => ref && k.id !== "base" && differs(h.knobs[k.id], ref[k.id]))
     .map(k => k.label.toLowerCase() + " " + (k.kind === "choice" ? h.knobs[k.id] : fmtNum(h.knobs[k.id], k))) : [];
   const p = h.prep, reading = [];
   if (p.grid !== "off") reading.push("quantised " + p.grid + (p.strength < 1 ? " " + Math.round(p.strength * 100) + "%" : "") + (p.swing ? " swing " + Math.round(p.swing * 100) + "%" : ""));
   if (p.speed !== 1) reading.push(p.speed.toFixed(2) + "×");
   if (p.transpose) reading.push((p.transpose > 0 ? "+" : "") + p.transpose + " st");
-  return { title: (spec ? spec.name : h.world) + " · " + String(h.start).replace(/[_-]+/g, " "),
-           detail: [h.take.split("/").pop() + " " + mss(p.start) + "–" + mss(p.end), ...reading, ...diffs, h.seed ? "variation " + h.seed : ""].filter(Boolean).join(" · ") };
+  const from = String(h.start).replace(/[_-]+/g, " ");
+  return { title: (spec ? spec.name : h.world) + " · " + (h.origin === "surprise" ? "surprise, from " + from : h.origin === "nearby" ? from + ", nearby" : from),
+           detail: [h.take.split("/").pop() + " " + mss(p.start) + "–" + mss(p.end), ...reading, ...(h.origin === "surprise" ? ["every knob random"] : diffs),
+                    h.seed ? "variation " + h.seed : ""].filter(Boolean).join(" · ") };
+}
+function fromKept(d) { return { ...d, url: "/audio/render/" + d.id + ".wav", prepared_url: "/audio/prepared/" + d.prepared + ".wav" }; }
+function listed() {
+  if (filter === "kept") return (S.kept || []).slice().sort((a, b) => (b.kept || "").localeCompare(a.kept || "")).map(d => history.find(h => h.id === d.id) || fromKept(d));
+  return history;
 }
 function drawHistory() {
-  $("srcPrev").disabled = !previous;
   save();
+  const K = keptIds();
+  $("fAll").textContent = "All (" + history.length + ")"; $("fKept").textContent = "Kept (" + K.size + ")";
+  $("fAll").classList.toggle("on", filter === "all"); $("fKept").classList.toggle("on", filter === "kept");
   const box = $("hist"); box.textContent = "";
-  if (!history.length) { box.innerHTML = '<p class="small">Nothing rendered yet.</p>'; return; }
-  history.forEach((h, i) => {
+  const list = listed();
+  if (!list.length) { box.innerHTML = '<p class="small">' + (filter === "kept" ? "Nothing kept yet: press ☆ Keep (or K) on a render you like." : "Nothing rendered yet.") + "</p>"; }
+  list.slice(0, shown).forEach(h => {
+    const n = history.length - history.indexOf(h);
     const el = document.createElement("div"); el.className = "h" + (current && current.id === h.id ? " cur" : "");
     const what = document.createElement("div"); what.className = "what";
     const d = describe(h);
-    const b = document.createElement("b"); b.textContent = "#" + (history.length - i) + " " + d.title;
-    const s = document.createElement("div"); s.className = "small muted"; s.textContent = d.detail;
+    const b = document.createElement("b"); b.textContent = (history.includes(h) ? "#" + n + " " : "") + d.title;
+    const s = document.createElement("div"); s.className = "small muted"; s.textContent = d.detail; s.title = d.detail;
     what.append(b, s);
     const acts = document.createElement("div"); acts.className = "acts";
     const btn = (text, fn, cls) => { const x = document.createElement("button"); x.textContent = text; if (cls) x.className = cls; x.onclick = fn; acts.append(x); return x; };
-    btn("Load", () => loadEntry(h));
+    btn("▶", async () => {
+      try { await loadEntry(h); if (!playing) { source = "render"; showSource(); await startPlay("render", 0); } else await switchTo("render"); }
+      catch (e) { say("Could not play it: " + e.message, true); }
+    }).title = "Load it and play it";
+    btn("Load", () => loadEntry(h)).title = "Get its settings back";
+    btn(K.has(h.id) ? "★ Kept" : "☆ Keep", () => toggleKeep(h), K.has(h.id) ? "kept" : "");
     btn("Save as preset…", () => { form.classList.toggle("open"); nm.focus(); });
-    const a = document.createElement("a"); a.href = h.url; a.download = "takedown-" + h.world + "-" + (history.length - i) + ".wav";
+    const a = document.createElement("a"); a.href = h.url; a.download = "takedown-" + h.world + "-" + n + ".wav";
     const dl = document.createElement("button"); dl.textContent = "WAV"; a.append(dl); acts.append(a);
-    for (const [v, t] of [["yes", "Would use"], ["close", "Close"], ["no", "No"]]) {
-      const x = btn(t, () => mark(h, h.verdict === v ? null : v), h.verdict === v ? "sel" : ""); x.dataset.v = v;
-    }
-    const u = btn(h.unique ? "★ one of a kind" : "☆", () => { h.unique = !h.unique; mark(h, h.verdict); }); u.title = "Couldn't make this another way";
     const form = document.createElement("div"); form.className = "save";
     const nm = document.createElement("input"); nm.type = "text"; nm.placeholder = "Name"; nm.maxLength = 64;
     const nt = document.createElement("input"); nt.type = "text"; nt.placeholder = "What you hear, what it is for (optional)";
@@ -637,15 +845,25 @@ function drawHistory() {
     el.append(what, acts, form);
     box.append(el);
   });
+  $("more").style.display = list.length > shown ? "inline-block" : "none";
+  $("more").textContent = "Show " + Math.min(list.length - shown, 24) + " more of " + (list.length - shown);
 }
-async function mark(h, v) {
-  h.verdict = v;
-  try { await api("/api/mark", { render: h.id, verdict: v, unique: h.unique }); } catch (e) { say("Could not log the mark: " + e.message, true); }
-  drawHistory();
+$("more").onclick = () => { shown += 24; drawHistory(); };
+$("fAll").onclick = () => { filter = "all"; shown = 12; drawHistory(); };
+$("fKept").onclick = () => { filter = "kept"; shown = 12; drawHistory(); };
+$("openKept").onclick = () => api("/api/open-kept", {}).catch(e => say(e.message, true));
+async function toggleKeep(h) {
+  const on = !keptIds().has(h.id);
+  try { S.kept = await api("/api/keep", { render: h.id, keep: on, start: h.start }); say(on ? "Kept: copied to the kept folder." : "No longer kept."); }
+  catch (e) { say("Could not keep it: " + e.message, true); }
+  drawHistory(); showKeep();
 }
+function showKeep() {
+  const on = current && keptIds().has(current.id);
+  $("keepCur").textContent = on ? "★ Kept" : "☆ Keep"; $("keepCur").classList.toggle("kept", !!on); $("keepCur").disabled = !current;
+}
+$("keepCur").onclick = () => current && toggleKeep(current);
 async function loadEntry(h) {
-  if (current && current.id !== h.id) previous = current;
-  current = h;
   if (take.id !== h.take) await pickTake(h.take, { start: h.prep.start, end: h.prep.end });
   else setCrop(h.prep.start, h.prep.end);
   for (const k of PREP) prepVals[k.id] = h.prep[k.id];
@@ -658,9 +876,16 @@ async function loadEntry(h) {
   drawKnobs();
   $("seed").value = h.seed;
   showReading(h.reading);
-  loadRead();
-  drawHistory();
-  if (playing) await switchTo("render");
+  if (!history.includes(h)) history.unshift(h);
+  await setCurrent(h);
+  if (!(h.reading && h.reading.hits) && h.prep.grid !== "off") refreshReading();  // its hits and grid, dropped from saved state
+}
+function step(dir) {  // the older (+1) or newer (-1) render in the list you are looking at
+  const list = listed();
+  if (!list.length) return;
+  const i = list.findIndex(h => current && h.id === current.id);
+  const h = list[clamp(i < 0 ? 0 : i + dir, 0, list.length - 1)];
+  if (h && (!current || h.id !== current.id)) { loadEntry(h); if (list.indexOf(h) >= shown) { shown = list.indexOf(h) + 1; drawHistory(); } }
 }
 
 // ---------------------------------------------------------------- notes, keys, start
@@ -670,14 +895,26 @@ $("sendNote").onclick = async () => {
 document.addEventListener("keyup", e => { if (e.code === "Space" && e.target.tagName === "BUTTON") e.preventDefault(); });  // Space plays; it does not also press the focused button
 document.addEventListener("keydown", e => {
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.target.type !== "range" && e.target.type !== "checkbox") return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (e.repeat && e.code !== "Space") return;  // holding a key does it once
   if (e.code === "Space") { e.preventDefault(); if (!e.repeat) $("play").onclick(); }
+  else if (["1", "2", "3", "4"].includes(k)) { const w = ["raw", "read", "render", "prev"][+k - 1], b = document.querySelector('[data-src="' + w + '"]'); if (!b.disabled) switchTo(w); }
+  else if (k === "k") { if (current) toggleKeep(current); }
+  else if (k === ",") step(1);
+  else if (k === ".") step(-1);
+  else if (k === "s") $("surprise").onclick();
+  else if (k === "n") $("nearby").onclick();
 });
 function restore() {  // knobs, starting point, variation and render history from the last visit, where they still fit
   const ok = h => h && typeof h.url === "string" && /^\/audio\/render\/[0-9a-f]{20}\.wav$/.test(h.url) && typeof h.take === "string"
-    && h.prep && typeof h.prep.start === "number" && h.knobs && typeof h.knobs === "object" && S.worlds.some(w => w.id === h.world && w.knobs);
+    && h.prep && typeof h.prep.start === "number" && h.knobs && typeof h.knobs === "object"
+    && S.worlds.some(w => w.id === h.world && w.knobs && w.knobs.every(k => k.kind === "choice" ? k.choices.includes(h.knobs[k.id]) : typeof h.knobs[k.id] === "number" && h.knobs[k.id] >= k.lo && h.knobs[k.id] <= k.hi));
   if (Array.isArray(saved.history)) history = saved.history.filter(ok);
   current = history.find(h => h.id === saved.current) || null;
   previous = history.find(h => h.id === saved.previous) || null;
+  if (["raw", "read", "render", "prev"].includes(saved.source)) source = saved.source;
+  $("ovClicks").checked = !!saved.clicks; $("ovSine").checked = !!saved.sine;
   if (!world || saved.world !== world.id || !saved.knobs || typeof saved.knobs !== "object") return;
   try { world.knobs.forEach(k => { const v = saved.knobs[k.id]; if (k.kind === "choice" ? !k.choices.includes(v) : !(typeof v === "number" && v >= k.lo && v <= k.hi)) throw 0; }); }
   catch (e) { return; }
@@ -697,6 +934,7 @@ async function refreshState() {
 (async function init() {
   try {
     await refreshState();
+    if (S.limits.speeds) { PREP[0].lo = S.limits.speeds[0]; PREP[0].hi = S.limits.speeds[1]; }
     $("grid").textContent = "";
     for (const g of S.grids) { const o = document.createElement("option"); o.value = g; o.textContent = g === "off" ? "off (as played)" : g; $("grid").append(o); }
     if (saved.prepVals) for (const k of PREP) if (typeof saved.prepVals[k.id] === "number" && saved.prepVals[k.id] >= k.lo && saved.prepVals[k.id] <= k.hi) prepVals[k.id] = saved.prepVals[k.id];
@@ -709,8 +947,8 @@ async function refreshState() {
     const wid = S.worlds.some(w => w.id === saved.world && w.knobs) ? saved.world : (S.worlds.find(w => w.knobs) || {}).id;
     if (wid) pickWorld(wid);
     restore();
-    if (current) { showReading(current.reading); loadRead(); }
-    drawHistory();
+    if (current) { readingNow = { prepared_url: current.prepared_url, reading: current.reading, prep: current.prep }; showReading(current.reading); loadHears(); }
+    drawHistory(); showSource(); showKeep();
     const warming = S.worlds.filter(w => w.status !== "ready").map(w => (w.name || w.id) + ": " + w.status);
     say(warming.length ? "Getting ready: " + warming.join("; ") : current ? "Ready. Press Play (or Space) to hear your last render." : "Ready. Press Render.");
     if (warming.some(s => s.includes("warming"))) setTimeout(async function poll() {

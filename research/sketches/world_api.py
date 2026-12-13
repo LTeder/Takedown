@@ -26,7 +26,7 @@ import sys
 import threading
 import warnings
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +54,9 @@ class Knob:
     unit: str = ""
     kind: str = "float"
     choices: tuple[str, ...] = ()
+    # how a slider's travel maps to the range: "lin"; "log" (lo > 0: equal travel for equal ratios, so a
+    # multiplier's 1.0 sits near the middle); "cube" (most of the travel on the small values)
+    taper: str = "lin"
 
     def check(self, v: float | str) -> float | str:
         if self.kind == "choice":
@@ -93,6 +96,17 @@ class WorldSpec:
         if missing:
             raise ValueError(f"{self.id}: missing knobs {sorted(missing)}")
         return {k.id: k.check(knobs[k.id]) for k in self.knobs}
+
+    def tapered(self, **tapers: str) -> WorldSpec:
+        """The same spec with these knobs' tapers set."""
+        unknown = set(tapers) - {k.id for k in self.knobs}
+        bad = {t for t in tapers.values()} - {"lin", "log", "cube"}
+        if unknown or bad:
+            raise ValueError(f"tapered: unknown knobs {sorted(unknown)} or tapers {sorted(bad)}")
+        for k in self.knobs:
+            if tapers.get(k.id) == "log" and k.lo <= 0:
+                raise ValueError(f"{k.id}: a log taper needs lo > 0")
+        return replace(self, knobs=tuple(replace(k, taper=tapers.get(k.id, k.taper)) for k in self.knobs))
 
     def to_json(self) -> dict:
         d = asdict(self)

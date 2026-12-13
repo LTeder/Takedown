@@ -726,7 +726,7 @@ SPEC = world_api.WorldSpec(
           unit="per second"),
     ),
     starts={n: _start(n) for n in _NAMES},
-)
+).tapered(ring="log", touch="log", rain="cube")
 
 PEAK_GUARD = 400.0  # about 30x the tom setting's raw peak on the test takes
 _EV: dict = {}  # prepared takes, by content

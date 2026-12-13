@@ -1172,7 +1172,7 @@ SPEC = world_api.WorldSpec(
     ),
     starts={n: dict(base=n, section_len=1.0, contrast=1.0, bias=0.0, bright=SETTINGS[n]["bright"], hits=1.0, follow=1.0, ring=1.0, strange=1.0)
             for n in SETTINGS_ORDER},
-)
+).tapered(section_len="log", bright="log", ring="log")
 
 LAST: dict = {}  # the last render's sections (for the command line's notes)
 _EX: dict = {}  # prepared excerpts by content key, newest last
