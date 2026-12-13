@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use takedown_core::canonical::{MidiBinding, MpeProfile, RoleMap};
 use takedown_core::control::{
     ControlTrack, Curves, GateSpan, HitEvent, Link, TrackError, TrackParts, U7, Velocity,
@@ -31,6 +31,7 @@ use takedown_core::hit::RoleName;
 use takedown_core::ids::TakeId;
 use takedown_core::migrate::{self, DocumentError};
 use takedown_core::musical::{TempoMap, TimeMap};
+use takedown_core::project::json;
 use takedown_core::seed::{Seed, SeedTree};
 use takedown_core::time::{SampleRate, TimelinePos, TimelineSpan, frame_start, frames_covering};
 use takedown_render::contract::{
@@ -52,7 +53,7 @@ const ZERO: U7 = U7::new(0).unwrap();
 /// Roles, sorted as a track wants them.
 const ROLES: [&str; 3] = ["hat", "kick", "snare"];
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Export {
     pub format: String,
@@ -70,7 +71,7 @@ pub struct Export {
     pub plucks: Vec<ExportPluck>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportHit {
     pub slot: i64,
@@ -79,7 +80,7 @@ pub struct ExportHit {
     pub bright: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportPluck {
     pub slot: i64,
@@ -103,6 +104,8 @@ pub enum LensError {
     Track(TrackError),
     /// No exportable MIDI tempo map for this tempo.
     Tempo(f64),
+    /// The export could not be written as JSON (a value that is not finite).
+    Write(String),
 }
 
 impl fmt::Display for LensError {
@@ -118,6 +121,7 @@ impl fmt::Display for LensError {
             Self::Pitch(m) => write!(f, "MIDI note {m} outside the pitch curve's range"),
             Self::Track(e) => write!(f, "{e}"),
             Self::Tempo(bpm) => write!(f, "{bpm} BPM has no exportable MIDI tempo map"),
+            Self::Write(e) => write!(f, "the export could not be written: {e}"),
         }
     }
 }
@@ -132,6 +136,14 @@ pub fn read_export(bytes: &[u8]) -> Result<Export, LensError> {
         return Err(LensError::Format(ex.format));
     }
     Ok(ex)
+}
+
+/// The export as JSON that [`read_export`] reads back equal, written through
+/// `core::project::json` so every float reads back exactly.
+pub fn write_export(ex: &Export) -> Result<Vec<u8>, LensError> {
+    let mut bytes = json::to_vec_pretty(ex).map_err(|e| LensError::Write(e.to_string()))?;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 /// A track, the voice that renders it, and its route.

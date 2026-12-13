@@ -190,3 +190,16 @@ fn the_export_reads_through_the_versioned_loader() {
     wrong["schema_version"] = 2.into();
     assert!(formula::read_export(&serde_json::to_vec(&wrong).unwrap()).is_err());
 }
+
+#[test]
+fn a_written_export_reads_back_equal() {
+    for case in &cases() {
+        let bytes = formula::write_export(&case.export).unwrap();
+        assert_eq!(
+            formula::read_export(&bytes).unwrap(),
+            case.export,
+            "{}",
+            case.name
+        );
+    }
+}

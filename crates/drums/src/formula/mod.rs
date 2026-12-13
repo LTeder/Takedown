@@ -35,7 +35,7 @@ mod grid;
 mod lens;
 mod terms;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use takedown_core::seed::VoiceSeeds;
 use takedown_core::time::{RenderPos, SampleRate};
 use takedown_render::contract::{
@@ -46,7 +46,7 @@ pub use arrange::{BassIn, Rel, Variant, arrange, loop_slots, q7, remap};
 pub use grid::{Grid, STEP};
 pub use lens::{
     Built, Export, ExportHit, ExportPluck, FORMAT, LensError, MIDI_KEYS, MIDI_PPQ, SCHEMA_VERSION,
-    build, loop_track, midi_binding, read_export,
+    build, loop_track, midi_binding, read_export, write_export,
 };
 use terms::{HitState, NO_NOTE, Pluck, State};
 
@@ -62,7 +62,7 @@ pub const OUTPUT_GAIN: f64 = 0.5;
 pub const TAIL_FRAMES: u32 = 100;
 
 /// One roll's machine settings. Field names are the sketch's.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormulaParams {
     /// 0 a falling staircase, 1 bit-masked sub-octaves, 2 a counter reset.
