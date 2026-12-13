@@ -217,9 +217,12 @@ fn hits_and_roles_match_the_sketch() {
         close("dur", e.dur, w.dur, 1e-9);
         close("peak", e.peak_db, w.peak_db, 1e-4);
         // The sketch reads each f32 as the shortest decimal that names it,
-        // so allow a few f32 steps, relative to the value.
+        // and the analyser's f32 spectra differ slightly between platforms
+        // (Windows CI read 526.36951 Hz where macOS reads 526.37004, 1.0e-6
+        // relative), so allow 1e-5 relative: still far below any brightness
+        // a role decision could turn on.
         match w.bright_hz {
-            Some(b) => close("bright", e.bright_hz, b, 1e-6 * b.abs()),
+            Some(b) => close("bright", e.bright_hz, b, 1e-5 * b.abs()),
             None => assert!(e.bright_hz.is_nan(), "bright at {}", e.sample),
         }
         match w.tilt {
