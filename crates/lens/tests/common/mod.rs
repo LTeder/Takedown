@@ -9,7 +9,8 @@ pub const SR: u32 = 48_000;
 const SRF: f64 = 48_000.0;
 const SECONDS: f64 = 36.0;
 const BPM: f64 = 104.0;
-const SWING: f64 = 0.2;
+/// The swing the first section is played with, in 16ths.
+pub const SWING: f64 = 0.2;
 const BEAT_START_S: f64 = 1.0;
 const ROOM: f64 = 0.001;
 const FAN_HZ: f64 = 100.0;

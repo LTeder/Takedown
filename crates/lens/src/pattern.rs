@@ -2,7 +2,7 @@
 //! snapped, and placed on the loop's own grid with the performed swing.
 //!
 //! Ported from `research/sketches/loop.py` (`window_score`, `take_pattern`,
-//! and the bpm, swing and placement steps of `extract`); see
+//! and the bpm and placement steps of `extract`); see
 //! `docs/DECISIONS.md` ("A loop takes the performance as material, not a
 //! score").
 //!
@@ -10,8 +10,10 @@
 //! the 16th grid, weighted by velocity, plus kicks on the downbeats and snares
 //! on beats 2 and 4. The best is the pattern, the best window at least 8 beats
 //! away the fill (both chosen in `crate::find_loop`). Hits snap to the nearest
-//! 16th; the swing (how late the odd 16ths sit) is kept, and half of each
-//! hit's remaining timing deviation.
+//! 16th; the swing (how late the odd 16ths sit, read over the whole beat
+//! region, [`region_swing`]) is kept, and half of each hit's remaining timing
+//! deviation. Swing is the one place the port departs from the sketch, which
+//! read it from the pattern's own few odd-16th hits.
 //!
 //! Rounding is half to even throughout (`f64::round_ties_even`), as numpy's.
 
@@ -58,7 +60,7 @@ pub struct LoopHit {
 }
 
 /// The nearest 16th (ties to even, as numpy) and the signed distance to it.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // `pos` is in 0..=32
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // `pos` is never negative
 fn snap(pos: f64) -> (usize, f64) {
     let slot = pos.round_ties_even();
     (slot as usize, pos - slot)
@@ -194,19 +196,46 @@ pub fn window_bpm(grid: &[f64], b: usize) -> f64 {
     60.0 * FRAME_HZ / (mean(&diffs) * 4.0)
 }
 
-/// How late the odd 16ths sit, in 16ths: the median deviation of the
-/// pattern's odd slots minus that of its even slots (a missing side counts 0),
-/// clipped to [`SWING_RANGE`].
-pub fn swing(pattern: &[Slotted]) -> f64 {
-    let side = |parity: usize| {
-        let devs: Vec<f64> = pattern
-            .iter()
-            .filter(|p| p.slot % 2 == parity)
-            .map(|p| p.dev)
-            .collect();
-        if devs.is_empty() { 0.0 } else { median(&devs) }
+/// How late the odd 16ths sit, in 16ths, over a whole beat region: the median
+/// deviation of every hit on an odd 16th minus that of every hit on an even
+/// one, clipped to [`SWING_RANGE`]; 0 when no hit sits on an odd 16th. `grid`
+/// is the region's 16th grid in frames, `hits` the region's hits.
+///
+/// A hit counts when it lies on the grid (from its first 16th to its last)
+/// and within [`MAX_DEV`] of a 16th; a hit before the first 16th would be
+/// read at it, with no deviation. The even side takes out the grid's own
+/// phase error.
+///
+/// The sketch took this median over the pattern's own odd 16ths, five hits
+/// on the founder's first take, so its swing moved with which quiet hits the
+/// onset detector picked (0.21 through analyser v1, 0.05 through v2, on the
+/// same window). Over the region the medians see every off-beat 16th of the
+/// stretch, and a few misplaced hits (a flam, a quiet onset a detector may or
+/// may not pick) move each median by a rank or two, not to the misplaced
+/// value. See `docs/DECISIONS.md` ("Swing is read over the whole beat
+/// region").
+pub fn region_swing(hits: &[Hit], grid: &[f64]) -> f64 {
+    let Some(&last) = grid.last() else {
+        return 0.0;
     };
-    (side(1) - side(0)).clamp(SWING_RANGE.0, SWING_RANGE.1)
+    let index: Vec<f64> = (0..grid.len()).map(|i| i as f64).collect();
+    let (mut odd, mut even) = (Vec::new(), Vec::new());
+    for h in hits {
+        let f = h.t * FRAME_HZ;
+        if !(grid[0] <= f && f <= last) {
+            continue;
+        }
+        let (slot, dev) = snap(interp(f, grid, &index));
+        if dev.abs() > MAX_DEV {
+            continue;
+        }
+        if slot % 2 == 1 { &mut odd } else { &mut even }.push(dev);
+    }
+    if odd.is_empty() {
+        return 0.0;
+    }
+    let even = if even.is_empty() { 0.0 } else { median(&even) };
+    (median(&odd) - even).clamp(SWING_RANGE.0, SWING_RANGE.1)
 }
 
 /// The loop's hits: `bars / 2` copies of the 2-bar pattern, the last of them
@@ -491,18 +520,78 @@ mod tests {
         assert!((window_bpm(&g, 2) - 237.623_762_376_237_6).abs() < TOL);
     }
 
+    /// Hits at `(16th, deviation)` on [`long_grid`].
+    fn on_long_grid(v: &[(u32, f64)]) -> Vec<Hit> {
+        let g = long_grid();
+        let idx: Vec<f64> = (0..g.len()).map(|i| i as f64).collect();
+        v.iter()
+            .map(|&(k, d)| {
+                let f = interp(f64::from(k) + d, &idx, &g);
+                hit(f / FRAME_HZ, 0.5, Role::Hat, u64::from(k))
+            })
+            .collect()
+    }
+
     #[test]
-    fn swing_is_odd_minus_even_clipped_with_missing_sides_zero() {
-        let sw = |v: &[(usize, f64)]| {
-            swing(&v.iter().map(|&(s, d)| slotted(s, d, 0)).collect::<Vec<_>>())
-        };
-        assert!((sw(&[(0, 0.1), (2, 0.3), (4, -0.1)]) + 0.1).abs() < TOL);
-        assert!(
-            (sw(&[(1, 0.3), (3, 0.1), (5, 0.2), (7, 0.4), (0, 0.1), (2, -0.2)]) - 0.3).abs() < TOL
-        );
-        assert!((sw(&[(1, 0.45), (3, 0.45), (0, -0.3)]) - 0.4).abs() < TOL);
-        assert!((sw(&[(1, -0.45), (0, 0.4), (2, 0.4)]) + 0.1).abs() < TOL);
-        assert!((sw(&[(1, 0.2), (3, 0.3)]) - 0.25).abs() < TOL);
+    fn region_swing_is_odd_minus_even_over_every_hit() {
+        // Three bars' worth of hits from the second beat (a hit before the
+        // grid's first 16th would be read at it): the first 16th of each
+        // beat 0.05 early, the third straight, the odd ones 0.15 late.
+        let mut v = Vec::new();
+        for k in 4..52 {
+            let d = match k % 4 {
+                0 => -0.05,
+                2 => 0.0,
+                _ => 0.15,
+            };
+            v.push((k, d));
+        }
+        // median(odd) = 0.15; median(even) = -0.025 (24 values, half each).
+        let s = region_swing(&on_long_grid(&v), &long_grid());
+        assert!((s - 0.175).abs() < 1e-9, "{s}");
+    }
+
+    #[test]
+    fn region_swing_ignores_a_few_misplaced_hits() {
+        // Nine odd hits at 0.2 and two flams that land 0.4 early on odd 16ths.
+        let mut v: Vec<(u32, f64)> = (0..9).map(|i| (4 * i + 1, 0.2)).collect();
+        v.extend([(4 * 9 + 1, -0.4), (4 * 10 + 3, -0.4)]);
+        v.extend((0..12).map(|i| (2 * i, 0.0)));
+        let s = region_swing(&on_long_grid(&v), &long_grid());
+        assert!((s - 0.2).abs() < 1e-9, "{s}");
+    }
+
+    #[test]
+    fn region_swing_without_odd_hits_is_zero_and_is_clipped() {
+        let even: Vec<(u32, f64)> = (0..12).map(|i| (2 * i, 0.1)).collect();
+        assert!(region_swing(&on_long_grid(&even), &long_grid()).abs() < TOL);
+        assert!(region_swing(&[], &long_grid()).abs() < TOL);
+        let mut late = even.clone();
+        late.extend((0..6).map(|i| (2 * i + 1, 0.44)));
+        // 0.44 - 0.1 = 0.34 is inside the range; with the even side early it
+        // would pass 0.4 and is clipped.
+        let s = region_swing(&on_long_grid(&late), &long_grid());
+        assert!((s - 0.34).abs() < 1e-9, "{s}");
+        let mut early: Vec<(u32, f64)> = (0..12).map(|i| (2 * i, -0.1)).collect();
+        early.extend((0..6).map(|i| (2 * i + 1, 0.44)));
+        let s = region_swing(&on_long_grid(&early), &long_grid());
+        assert!((s - SWING_RANGE.1).abs() < TOL, "{s}");
+    }
+
+    #[test]
+    fn region_swing_skips_hits_off_the_grid_or_far_from_a_sixteenth() {
+        let g = long_grid();
+        let mut hits = on_long_grid(&[(0, 0.0), (2, 0.0), (1, 0.2), (3, 0.2)]);
+        // Before the grid (read at its first 16th, it would count as an even
+        // hit with no deviation), after its end, and halfway between 16ths.
+        hits.extend(on_long_grid(&[(1, 0.2)]));
+        for f in [g[0] - 1.0, g[0] - 0.5, g[0] - 0.1] {
+            hits.push(hit(f / FRAME_HZ, 1.0, Role::Hat, 90));
+        }
+        hits.push(hit((g[g.len() - 1] + 1.0) / FRAME_HZ, 1.0, Role::Hat, 91));
+        hits.extend(on_long_grid(&[(5, 0.47), (7, -0.47)]));
+        let s = region_swing(&hits, &g);
+        assert!((s - 0.2).abs() < 1e-9, "{s}");
     }
 
     fn placed(bars: u32) -> Vec<(u64, u64, u32, f64)> {

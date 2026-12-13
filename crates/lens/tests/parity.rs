@@ -8,9 +8,14 @@
 //! sides read the same evidence, so events, roles, beats, the windows chosen
 //! and the loop's hits must agree exactly; continuous values agree within
 //! tolerances that allow for floating-point differences between numpy and
-//! Rust, and between platforms. The one deliberate difference is the floor:
-//! the lens uses the evidence's nearest-rank floor that ignores digital
-//! silence, the sketch a linear percentile over every frame.
+//! Rust, and between platforms (`margins.rs` checks that the discrete
+//! decisions sit clear of their thresholds). Two differences are deliberate.
+//! The floor: the lens uses the evidence's nearest-rank floor that ignores
+//! digital silence, the sketch a linear percentile over every frame. Swing:
+//! the lens reads it over the whole beat region
+//! (`takedown_lens::pattern::region_swing`), the sketch over the pattern's
+//! few odd-16th hits, so swing is checked against the take's own (0.2) and
+//! the loop's odd-16th hits may sit where the difference in swing moves them.
 
 mod common;
 
@@ -295,9 +300,25 @@ fn the_loop_matches_the_sketch() {
 fn same_loop(fx: &Fixture, bars: &str, l: &Loop) {
     let w = &fx.window;
     assert_eq!(l.region, (w.region[0], w.region[1]));
-    close("score", l.score, w.score, 1e-6);
+    // Velocities agree within 1e-5 and the score sums a few dozen of them.
+    close("score", l.score, w.score, 1e-5 * w.score);
     close("bpm", l.bpm, w.bpm, 1e-9);
-    close("swing", l.swing, w.swing, 1e-9);
+    // The synthetic take is played with swing 0.2; the sketch read 0.197
+    // from the pattern's odd-16th hits. The lens reads it from the region's
+    // hits on the region's grid, which are the sketch's (checked below and
+    // in `beats_match_the_sketch`).
+    close("swing", l.swing, common::SWING, 0.02);
+    let tracked = fx
+        .tracked
+        .iter()
+        .find(|t| (t.region[0], t.region[1]) == l.region)
+        .expect("the loop's region was tracked");
+    let grid = tempo::sixteenths(&tracked.beats);
+    assert_eq!(
+        l.swing.to_bits(),
+        takedown_lens::pattern::region_swing(&l.region_hits, &grid).to_bits(),
+        "swing from the region's hits and grid"
+    );
     close("pattern start", l.pattern_from_s, w.pattern_from_s, 1e-9);
     close("fill start", l.fill_from_s, w.fill_from_s, 1e-9);
     let _ = (w.b, w.fill_b); // the starts above pin the windows
@@ -311,8 +332,10 @@ fn same_loop(fx: &Fixture, bars: &str, l: &Loop) {
                 ..
             },
         ) => {
-            close("backbeat", backbeat_db, fx.split.backbeat_db.unwrap(), 1e-6);
-            close("off-beats", offbeat_db, fx.split.offbeat_db.unwrap(), 1e-6);
+            // High-band ratios in dB from the take's samples, which may differ
+            // by an ulp between platforms; the split needs them 3 dB apart.
+            close("backbeat", backbeat_db, fx.split.backbeat_db.unwrap(), 1e-4);
+            close("off-beats", offbeat_db, fx.split.offbeat_db.unwrap(), 1e-4);
         }
         ("clusters", Split::Clusters) | ("too_few", Split::TooFew) => {}
         (want, got) => panic!("split: got {got:?}, want {want}"),
@@ -327,11 +350,24 @@ fn same_loop(fx: &Fixture, bars: &str, l: &Loop) {
     let want = &fx.loops[bars];
     assert_eq!(l.n, want.n, "{bars} bars");
     assert_eq!(l.hits.len(), want.hits.len(), "hits in {bars} bars");
+    // A hit on an odd 16th keeps the swing and half of what is left of its
+    // deviation, so it moves by half the difference in swing.
+    let moved = 0.5 * (l.swing - w.swing) * l.sixteenth() * f64::from(l.sample_rate);
     for (h, w) in l.hits.iter().zip(&want.hits) {
         assert_eq!(
-            (h.sample, h.src, h.role.name(), h.slot),
-            (w.sample, w.src, w.role.as_str(), w.slot)
+            (h.src, h.role.name(), h.slot),
+            (w.src, w.role.as_str(), w.slot)
         );
+        if h.slot % 2 == 0 {
+            assert_eq!(h.sample, w.sample, "the hit on 16th {}", h.slot);
+        } else {
+            close(
+                &format!("the hit on 16th {}", h.slot),
+                h.sample as f64,
+                w.sample as f64 + moved,
+                1.0,
+            );
+        }
         close("velocity", h.vel, w.vel, 1e-5);
         close("brightness", h.bright, w.bright, 1e-9);
         close("length", h.dur, w.dur, 1e-9);

@@ -142,7 +142,8 @@ pub struct Loop {
     /// Length in samples.
     pub n: u64,
     pub bpm: f64,
-    /// How late the odd 16ths sit, in 16ths.
+    /// How late the odd 16ths sit, in 16ths, over the whole beat region
+    /// ([`pattern::region_swing`]).
     pub swing: f64,
     /// The loop's hits: the pattern in every 2 bars but the last, which play
     /// the fill.
@@ -272,7 +273,7 @@ pub fn find_loop(take: &TakeHits, x: &[f32], settings: LoopSettings) -> Result<L
     let pat = pattern::take_pattern(&hits, &grid, b);
     let fill = pattern::take_pattern(&hits, &grid, fill_b);
     let bpm = pattern::window_bpm(&grid, b);
-    let swing = pattern::swing(&pat);
+    let swing = pattern::region_swing(&hits, &grid);
     let six = 60.0 / bpm / 4.0;
     let sr = f64::from(take.sample_rate);
     let n_loop = (f64::from(settings.bars) * 16.0 * six * sr).round_ties_even() as u64;
