@@ -1,6 +1,6 @@
 # Takedown: plan
 
-Last revised 2026-12-12.
+Last revised 2026-12-13.
 
 The authoritative plan. Where another doc conflicts with it, this wins, except a `docs/DECISIONS.md` entry dated after the plan's last edit. Current state is in `docs/STATUS.md`; what the founder's ears have taught is in `docs/LISTENING.md`.
 
@@ -128,9 +128,9 @@ Two people. Claude writes the code and authors the sounds; the founder records, 
 
 **3. One command: `takedown render take.wav`.** WAV in, evidence, lens, Formula, WAV out, no Python. The Python export stays only to regenerate the parity fixture. An end-to-end test on a synthetic beatbox WAV (hit count, tempo within tolerance, non-silent output) and a CI smoke step. The parity-only flags (`--cycles`, `--last-cycle`, `--no-dc-block`) leave the user-facing command. About 250 lines with milestone 2's assembly.
 
-**4. MPE `.mid` beside the WAV.** `crates/midi` writes and parses MIDI from the `ControlTrack`: hits on GM drum keys with velocity and CC74 brightness; bass plucks as MPE notes (pitch bend, pressure, timbre). Standard MIDI file writer, parser, and a write-parse-compare property test, as the hard rule requires. About 350 to 450 lines. With this the pipeline is complete. The first listening question it earns: on a second take, is the result usable? (Asked on the slider page, `research/sketches/listen.py`.)
+**4. MPE `.mid` beside the WAV.** `crates/midi` writes and parses MIDI from the `ControlTrack`: hits on GM drum keys with velocity and CC74 brightness; bass plucks as MPE notes (pitch bend, pressure, timbre). Standard MIDI file writer, parser, and a write-parse-compare property test, as the hard rule requires. About 350 to 450 lines. With this the pipeline is complete. The first listening question it earns: on a second take, is the result usable? (Asked on a slider page over the Formula loop. The answer was no, "slop nothingness": see milestone 5.)
 
-**5. Voices that show the performance.** Prepared first. It won twice, and its strings are struck by the mouth hits, so a shuffled-hit control is a real question, unlike Formula's: Formula's sound is carried by the 16th grid, swing and hummed bass, and a control that shuffled role, velocity, brightness and length was not audibly worse. Then a genre-legible kit (tuned 808, hat rolls, claps, tuned to the hummed key), answering the founder's "widen your tonal palette ... more trap ... more tuning and polish". Each port writes down where the render contract bent. Checked by parity against its sketch where one exists, then a listening test with a shuffled-hit control. Prepared is the larger port (a resonator core; write it from the maths, check any Mutable Instruments licence before reading their code; sheen audit of the Python first, since the founder heard "low-bitrate" in an earlier version).
+**5. Sound worlds the take plays.** Synthesis models that read the whole take offline (its audio, evidence and onsets) and turn it into many distinct sounds, with no grid, loop or notes unless a world chooses one. This is the founder's direction after the Formula loop lost: "a dimensional increase in the variety of sounds that are being produced from this one sample", synthesis and modelling, compute no object. Four worlds are built as sketches (`research/sketches/world_*.py`): struck objects (banks of hundreds to thousands of modes, which take Prepared's struck strings further), strings (waveguides with sympathetic strings and buzzing obstacles), a feedback web (coupled loops tuned to the hum) and section worlds (a different engine for each section of the take, the mixed piece's idea). A fifth, each hit refitted as a modal object, did not pass review and stays a sketch. The founder picks the first world on the sound-worlds page (`docs/LISTENING.md`). That world then gets depth in Python: its measured defects fixed, whole takes rendered, a range of its own with dice. Then a Rust port as an offline voice that reads the take, which needs CLAUDE.md's `ControlTrack`-only and round-trip rules rewritten for it (the founder's call, `docs/DECISIONS.md`). Prepared's sheen audit and the resonator licence check carry over.
 
 **6. The take as a piece in Rust.** Sections (beat, hum, whistle, noise) and per-section voice routing (the mixed piece won), the breath pad as a span voice, and the contract change batch: one reviewed change with a `RENDER_CONTRACT_VERSION` bump, gated on the written bends of Formula and the next voice (see `docs/design/core-types.md`). Likely content: hits that carry a pitch, a section or energy lane, a tail that survives the 50 ms reset. Open: whether the lens or the evidence owns sections. Passes when the pad and the next voice render with no hand-fitted per-render constants.
 
@@ -144,11 +144,13 @@ Two people. Claude writes the code and authors the sounds; the founder records, 
 - Input must be armed and monitoring on; I/O latency offsets the anchor. Test by looping a click back and comparing with Reaper's own item (within 1 ms).
 - Ableton's handling of aux inputs on VST3 instruments is unverified.
 
-Python sketches are for trying an idea before it is ported; no new palettes until the pipeline exists. Listening tests resume on the pipeline's own output, each with a stated question (`docs/LISTENING.md`).
+Python sketches are for trying an idea before it is ported. The pipeline exists and is frozen; sound is tried as sound worlds (milestone 5), and milestones 6 to 8 are re-planned around the first world the founder picks. Every listening test states its question (`docs/LISTENING.md`).
 
 ## 6. Later
 
 Picks from the feature scope that are not in a milestone:
+- A genre-legible kit (tuned 808, hat rolls, claps, tuned to the hummed key), from the founder's "more trap ... more tuning and polish".
+- Installed instruments as a world's body: pedalboard loads VST3 and AU instruments offline (his AAS synths render). Raised by the founder and set aside for now.
 - Chord import: a single-track `.mid` of one chord per bar sets the key and per-bar root, third and fifth; import only, no piano roll.
 - Seams between sections: butt-join, tail crossfade and a take-derived rise, compared by level step and spectral flux, then by ear.
 - A crossed section: the hum read as rhythm and the beat as melody, capped and quantised.

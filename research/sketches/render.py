@@ -404,14 +404,14 @@ def main() -> None:
     print(f"open {write_page(out, data)}")
 
 
-def write_page(out: Path, data: dict, legend: str | None = None) -> Path:
-    """Fill `page.html` with `data` and write `out/index.html`.
+def write_page(out: Path, data: dict, legend: str | None = None, template: str = "page.html") -> Path:
+    """Fill `template` (a page in this folder; `page.html` by default) with `data` and write `out/index.html`.
 
     The page's script is syntax-checked with node when node is installed: a
     script that does not parse leaves a page that looks fine and plays
     nothing, which is how one listening page once shipped.
     """
-    page = Path(__file__).with_name("page.html").read_text().replace("/*DATA*/null", json.dumps(data))
+    page = Path(__file__).with_name(template).read_text().replace("/*DATA*/null", json.dumps(data))
     if legend:
         page = page.replace("pitched stretch (drives the phrase voice)", legend)
     path = out / "index.html"

@@ -6,6 +6,7 @@ What the founder's ears have taught, and how to run a listening test. Claude can
 
 Each finding names the test it came from (tests are listed in section 3).
 
+- **Synthesis and modelling, not loops and effects.** Of the Formula loop with sliders: "all slop nothingness"; half-time and double-time "don't seem to reflect those terms", the sliders "do less than they would suggest", "utilitarian kind of basic effects". He wants "a dimensional increase in the variety of sounds that are being produced from this one sample", from synthesis and modelling rather than loops, quantisation and note detection, and compute is no object: "we're going after something that's high fidelity and musical". (find the loop you'd use)
 - **Structure over timbre.** "I'm getting tired of this beat and wish there were some more abstract sections." One loop wears out by about the eighth render. After the take as a piece: "It does some cool things in abstract sections." (six ideas; the take as a piece)
 - **Pads and drones from the hummed notes read as musical.** "The background pad in E is great"; a later half "reminds me of the musicality of E". Of Breath: "solid". Of Chaos: "the drone is a good idea though". (six ideas; the take as a piece)
 - **Reinterpreted grooves over literal ones.** Every "couldn't make this another way" tick in the six ideas was on an idea's second variant, and four of the five were reinterpretations (half-time, double-time, polymetric; Chaos as played was the exception). Three of the five "would use" renders were half-time or double-time. Hedge: five renders, a hint and not a rule. (six ideas)
@@ -30,6 +31,7 @@ Each finding names the test it came from (tests are listed in section 3).
 | Chirp | Parked: close only | Nothing stood out; dropped from later tests |
 | Whole-take replay (rubber, crushed, struck) | Lost | Crushed was best tonally; all lacked musicality and rhythm |
 | Eight-bar-loop palettes (six) | Dropped | No marks recorded; about half usable, rest thin and trite, all alike |
+| Formula loop with sliders (swing, decay, grit, crush; three grooves) | Lost: "slop nothingness" | The grooves did not sound like their names; the sliders read as basic effects; nothing musical |
 
 Formula port check: nothing stood out (verbatim in section 3).
 
@@ -44,7 +46,8 @@ Pages are under `research/out/sketches/` (gitignored, on the founder's machine).
 | Six ideas, two variants each (2026-12-12) | Prepared, chirp, formula, chaos, breath, pulsar, 13 renders blind | Would use: Prepared half-time, Formula both, Breath pad, Pulsar double-time. Close: the rest. No: Chaos half-time | `01-261109_1228-ideas/` |
 | The take as a piece (2026-12-12) | The whole take as a 41-bar piece with abstract sections, per palette, plus a mix | Would use: Formula, Prepared, Mix. Close: Breath, Pulsar. No: Chaos | `01-261109_1228-piece/` |
 | Formula port check (2026-12-12) | The Rust Formula voice, the Python sketch and a shuffled-hits control, two variants | See below | `rust-formula/gate/` |
-| Find the loop you'd use (2026-12-12) | Both takes' Formula loops, three grooves, four sliders (swing, decay, grit, crush) re-rendered live; the second take's loop from its steady stretch only, two bars repeated | Pending | `sliders/` (served by `listen.py`; `session.jsonl` logs every setting heard) |
+| Find the loop you'd use (2026-12-12) | Both takes' Formula loops, three grooves, four sliders (swing, decay, grit, crush) re-rendered live; the second take's loop from its steady stretch only, two bars repeated | No: "slop nothingness", "utilitarian kind of basic effects" (section 1) | `sliders/` (the page is in git history) |
+| Which sound world first? (2026-12-13) | Four synthesis worlds (struck objects, strings, a feedback web, section worlds) on three 25 to 28 s stretches (hum, beatbox, breath) and three optional 90 s stretches; 19 renders, blind per section | Pending | `worlds/page/` |
 
 Formula port check, verbatim: "I'm not sure what this latest listening test was supposed to demonstrate. There's 6 takes, and each half of those seem pretty self-similar. I wouldn't say any of the 6 are standouts at all, and previous rounds have produced takes that I find to be more interesting and more usable."
 
@@ -54,9 +57,9 @@ Reading: he could not tell Rust from Python (expected: they are bit-exact), and 
 
 1. **Question first.** Write the question and what each possible answer would change. If measurement already settles it (a port, a parity), measure and report; do not send it. If no answer would change anything, do not send it. Every page has something new worth hearing.
 2. **Measure before sending**, and say "measured, not heard": `measure.py` (punch, drone, on-grid share, whether level and brightness follow the performance; catches broken renders, says nothing about quality), `diversity.py`, `sections.py` (a piece section by section), spectrograms read by Claude.
-3. **About six renders**, chosen for spread with `diversity.py --pick`. A second variant of an idea goes in only when the variant is the question.
+3. **About six renders**, chosen for spread with `diversity.py --pick`, or about five per section on a sectioned page. A second variant of an idea goes in only when the variant is the question.
 4. **The page** is `research/sketches/page.html`, filled by `render.write_page`, which syntax-checks its script (a stray comment once shipped a blank page). It has one transport, renders at -16 LUFS, a reference row (never shuffled, no verdict), blind mode with a saved shuffle, verdicts no / close / would use plus a "couldn't make this another way" tick, one notes box, and a copy-out text the founder pastes into chat. Turn blind on once and leave it on. Open `index.html` from disk; `http.server` breaks audio seeking.
-5. **A question about where a setting sits goes to the slider page**, not to a page of fixed renders: `uv run python sketches/listen.py serve` (from `research/`) reads each take once and renders any setting in about 40 ms at equal loudness. It asks one verdict per take (would use as one section of a track / close / no), what holds it back (groove, sound, too repetitive, other), and which sliders the app should have. It is served over http because it renders on demand (WebAudio fetches whole files, so the seeking problem above does not arise) and it is not blind (it asks for a setting, not a ranking). Read `session.jsonl` with the pasted verdict: the settings he listened through are evidence too. A slider whose positions sound alike is dead: measure adjacent positions before sending (Crush's first two steps change the waveform by under 5%, and the page says they are subtle).
+5. **A question across sound worlds goes to the sectioned page**: `research/sketches/worlds.html`, filled by `worlds_page.py` (from `research/`: `uv run python sketches/worlds_page.py`). One section per stretch of the take, the take first and about five worlds after it, blind per section; switching within a section keeps the moment, and the copy-out tallies verdicts by world. Before a render goes on, check it is not the take with an effect on it (mean magnitude-squared coherence with the take's stretch over 100 Hz to 4 kHz under about 0.1) and that it follows the take (level and onset envelopes). Sliders come back only when a world has a range worth moving through (`docs/DECISIONS.md`).
 6. **Log the same day** by editing sections 1 to 3 here. A new finding is one bullet with his words and the test name. A contradicted finding is edited, not appended.
 
 ## 5. How verdicts steer the work
@@ -64,7 +67,7 @@ Reading: he could not tell Rust from Python (expected: they are bit-exact), and 
 - Would use leads and seeds the Rust voices; the unique tick marks what is worth building a voice for.
 - Close stays only with a stated reason.
 - No is dropped.
-- On the slider page: a setting he would use becomes the default for that voice and the start of the next one; a slider he ticks for the app becomes one of its first controls, the rest are fixed where he left them; "too repetitive" puts a second part (a fill, an arrangement across the take's sections) before any new voice; "groove" puts the lens first; "sound" brings the next voice sooner.
+- On the sound-worlds page: the world with the highest share of its renders marked would use (unique ticks break ties; worlds have different numbers of renders) becomes the first real instrument: its defects fixed, played across whole takes, given a range of its own, then ported. Close keeps a world in the running with his reason. No everywhere in a world drops it. Nothing he would use sends the next round to the families not yet built (formant transfer onto synthetic bodies, the take slowed into a microscope, each hit refitted as its own object) and to laying out what is missing.
 
 ## 6. Open questions only the founder can answer
 
@@ -75,4 +78,4 @@ Reading: he could not tell Rust from Python (expected: they are bit-exact), and 
 - How long can one beat run before it bores you? Give a bar count; the cap goes in the lens.
 - If a render still sounds low-bitrate, is the sheen in the attack, the tail or the top end?
 - Did anything surprise you, in either direction? That says where to go further.
-- Formula's reroll barely changes its abstract sections (the melody is your hum; the dice are nearly dead there). Does that matter to you?
+- Which of your sounds should a world follow most closely, and where should it go its own way?

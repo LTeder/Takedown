@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Takedown: sound worlds</title>
+<style>
+  :root {
+    --bg: #fcfcfb; --panel: #f3f2ef; --ink: #0b0b0b; --ink2: #52514e; --line: #dcdbd6;
+    --wave: #8a8984; --accent: #2a78d6; --yes: #008300; --close: #c98500; --no: #e34948;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1a1a19; --panel: #262624; --ink: #f0efec; --ink2: #c3c2b7; --line: #3a3a37;
+      --wave: #7d7c76; --accent: #3987e5; --yes: #2fa32f; --close: #c98500; --no: #e66767; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 21px; margin: 0 0 6px; }
+  h2 { font-size: 17px; margin: 0; }
+  p { margin: 0 0 12px; color: var(--ink2); }
+  kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, monospace; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+  .box ul { margin: 6px 0 0 18px; padding: 0; }
+  .box li { margin: 2px 0; }
+  .transport { position: sticky; top: 0; background: var(--bg); padding: 10px 0; z-index: 2; border-bottom: 1px solid var(--line); }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--ink2); }
+  #play { min-width: 84px; font-weight: 600; }
+  #now { font-weight: 600; }
+  #time { font-variant-numeric: tabular-nums; color: var(--ink2); margin-left: auto; }
+  section { margin-top: 26px; }
+  .when { color: var(--ink2); font-size: 14px; }
+  canvas { width: 100%; height: 64px; display: block; margin: 8px 0 4px; border-radius: 8px; background: var(--panel); cursor: pointer; }
+  .src { display: grid; grid-template-columns: 30px minmax(120px, 1fr) auto; gap: 10px; align-items: center;
+    border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; margin-top: 8px; cursor: pointer; }
+  .src.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .src .key { color: var(--ink2); text-align: center; }
+  .src .name { font-weight: 600; }
+  .src .blurb { color: var(--ink2); font-size: 13px; }
+  .verdict { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .verdict button { padding: 3px 9px; font-size: 13px; }
+  .verdict button.sel[data-v="yes"] { background: var(--yes); color: #fff; border-color: var(--yes); }
+  .verdict button.sel[data-v="close"] { background: var(--close); color: #fff; border-color: var(--close); }
+  .verdict button.sel[data-v="no"] { background: var(--no); color: #fff; border-color: var(--no); }
+  .verdict label { font-size: 13px; color: var(--ink2); }
+  textarea { width: 100%; min-height: 110px; margin-top: 10px; font: inherit; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  #copied { color: var(--ink2); font-size: 13px; }
+  .small { font-size: 13px; }
+  #worlds dt { font-weight: 600; margin-top: 6px; }
+  #worlds dd { margin: 0 0 0 0; color: var(--ink2); }
+  @media (max-width: 640px) { .src { grid-template-columns: 26px 1fr; } .verdict { grid-column: 1 / -1; justify-content: flex-start; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <div id="intro"></div>
+
+  <div class="transport">
+    <div class="row">
+      <button id="play">Play</button>
+      <span>Now: <span id="now"></span></span>
+      <label><input type="checkbox" id="blind"> Blind (hide names, shuffle each section)</label>
+      <span id="time">0:00</span>
+    </div>
+  </div>
+  <p style="margin-top:10px">Click a row to hear it; within a section, switching keeps your place so you can compare the same moment.
+     <kbd>Space</kbd> plays and pauses, <kbd>←</kbd> <kbd>→</kbd> skip 5 s, <kbd>0</kbd> to <kbd>9</kbd> pick a row in the section you last played.
+     Click a waveform to jump there.</p>
+
+  <div id="sections"></div>
+
+  <section>
+    <h2>What each world is</h2>
+    <div class="box" id="worlds"></div>
+    <div id="outro"></div>
+  </section>
+
+  <section>
+    <h2>Notes, then copy for Claude</h2>
+    <textarea id="notes" placeholder="Anything: which moments worked, what sounded like an instrument you were playing and what sounded like an effect on your voice, what is missing…"></textarea>
+    <div class="row" style="margin-top:10px">
+      <button id="copy">Copy for Claude</button>
+      <span id="copied"></span>
+    </div>
+  </section>
+</main>
+<script>
+const DATA = /*DATA*/null;
+// Keyed by the page's audio, so verdicts on one build never land on another's renders.
+const KEY = "takedown-listen:worlds:" + DATA.version;
+const REF = "ref";  // each section's first row: the take as played, no verdict, never shuffled
+const rid = (sec, id) => sec + ":" + id;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const mss = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+
+// Saved state, checked field by field: a stale or hand-edited entry must not break the page.
+const allIds = new Set(DATA.sections.flatMap(s => s.rows.map(r => rid(s.id, r.id))));
+let state = { verdicts: {}, unique: {}, notes: "", blind: true, orders: {} };
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {};
+  for (const [k, v] of Object.entries(saved.verdicts || {})) if (allIds.has(k) && ["yes", "close", "no"].includes(v)) state.verdicts[k] = v;
+  for (const [k, v] of Object.entries(saved.unique || {})) if (allIds.has(k) && v === true) state.unique[k] = true;
+  if (typeof saved.notes === "string") state.notes = saved.notes;
+  if (typeof saved.blind === "boolean") state.blind = saved.blind;
+  for (const s of DATA.sections) {
+    const o = (saved.orders || {})[s.id], ids = s.rows.map(r => r.id);
+    if (Array.isArray(o) && o.length === ids.length && o[0] === REF && ids.every(i => o.includes(i))) state.orders[s.id] = o;
+  }
+} catch (e) { localStorage.removeItem(KEY); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
+
+function shuffle(ids) {
+  const r = ids.filter(i => i !== REF);
+  for (let i = r.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [r[i], r[j]] = [r[j], r[i]]; }
+  return [REF, ...r];
+}
+const sec = id => DATA.sections.find(s => s.id === id);
+// A blind order is saved as soon as it is drawn, so notes that name "Render C" can be decoded after a reload.
+const order = s => {
+  if (!state.blind) return s.rows.map(r => r.id);
+  if (!state.orders[s.id]) { state.orders[s.id] = shuffle(s.rows.map(r => r.id)); save(); }
+  return state.orders[s.id];
+};
+const rowOf = (s, id) => s.rows.find(r => r.id === id);
+// A render's letter comes from the saved shuffle, so it still decodes notes after blind is turned off.
+const letter = (s, id) => state.orders[s.id] ? "Render " + String.fromCharCode(64 + state.orders[s.id].indexOf(id)) : "";
+const shown = (s, id) => id === REF ? rowOf(s, id).label : state.blind ? letter(s, id)
+  : rowOf(s, id).label + (letter(s, id) ? " (was " + letter(s, id) + ")" : "");
+
+// Audio: created per section on first use, so the page does not load every file at once.
+const audios = {};
+const audio = (s, id) => {
+  const k = rid(s.id, id);
+  if (!audios[k]) { const a = new Audio(rowOf(s, id).file); a.preload = "auto"; a.loop = s.duration < 60; audios[k] = a; }
+  return audios[k];
+};
+const pos = {};
+let cur = { sec: DATA.sections[0].id, id: REF }, playing = false;
+const curAudio = () => audio(sec(cur.sec), cur.id);
+
+function select(secId, id) {
+  if (secId === cur.sec && id === cur.id) return;
+  const old = curAudio(), t = old.ended ? 0 : old.currentTime;
+  old.pause();
+  pos[cur.sec] = t;
+  cur = { sec: secId, id };
+  const s = sec(secId);
+  s.rows.forEach(r => audio(s, r.id));  // warm the section
+  const a = curAudio(), at = pos[secId] || 0, me = cur;
+  // A file that has not loaded its header yet ignores a seek, so wait for it; skip if the listener has moved on.
+  const go = () => { if (cur !== me) return; a.currentTime = at; if (playing) a.play(); };
+  if (a.readyState >= 1) go(); else a.addEventListener("loadedmetadata", go, { once: true });
+  render();
+}
+function toggle() {
+  playing = !playing;
+  if (playing) curAudio().play(); else curAudio().pause();
+  document.getElementById("play").textContent = playing ? "Pause" : "Play";
+}
+function seek(t) {
+  const s = sec(cur.sec);
+  curAudio().currentTime = Math.max(0, Math.min(s.duration - 0.05, t));
+  draw();
+}
+
+function render() {
+  const box = document.getElementById("sections");
+  box.textContent = "";
+  for (const s of DATA.sections) {
+    const el = document.createElement("section");
+    const h = document.createElement("h2"); h.textContent = s.title;
+    const w = document.createElement("div"); w.className = "when"; w.textContent = s.when;
+    el.append(h, w);
+    if (s.note) { const p = document.createElement("p"); p.style.margin = "4px 0 0"; p.textContent = s.note; el.append(p); }
+    const cv = document.createElement("canvas"); cv.width = 1600; cv.height = 128; cv.dataset.sec = s.id;
+    cv.onclick = e => {
+      const r = cv.getBoundingClientRect(), t = (e.clientX - r.left) / r.width * s.duration;
+      if (cur.sec !== s.id) { pos[s.id] = t; select(s.id, REF); } else seek(t);
+    };
+    el.append(cv);
+    order(s).forEach((id, i) => {
+      const r = rowOf(s, id), k = rid(s.id, id), row = document.createElement("div");
+      row.className = "src" + (cur.sec === s.id && cur.id === id ? " on" : "");
+      row.onclick = () => select(s.id, id);
+      const key = document.createElement("div"); key.className = "key"; key.innerHTML = i < 10 ? "<kbd>" + i + "</kbd>" : "";
+      const mid = document.createElement("div");
+      const nm = document.createElement("div"); nm.className = "name"; nm.textContent = shown(s, id);
+      const bl = document.createElement("div"); bl.className = "blurb"; bl.textContent = (state.blind && id !== REF) ? "" : r.blurb;
+      mid.append(nm, bl);
+      row.append(key, mid);
+      if (id !== REF) {
+        const v = document.createElement("div"); v.className = "verdict";
+        for (const [val, text] of [["yes", "Would use"], ["close", "Close"], ["no", "No"]]) {
+          const b = document.createElement("button"); b.textContent = text; b.dataset.v = val;
+          if (state.verdicts[k] === val) b.className = "sel";
+          b.onclick = e => { e.stopPropagation(); if (state.verdicts[k] === val) delete state.verdicts[k]; else state.verdicts[k] = val; save(); render(); };
+          v.append(b);
+        }
+        const lab = document.createElement("label"), cb = document.createElement("input");
+        cb.type = "checkbox"; cb.checked = !!state.unique[k];
+        cb.onclick = e => { e.stopPropagation(); if (cb.checked) state.unique[k] = true; else delete state.unique[k]; save(); };
+        lab.onclick = e => e.stopPropagation();
+        lab.append(cb, " couldn't make this another way");
+        v.append(lab);
+        row.append(v);
+      }
+      el.append(row);
+    });
+    box.append(el);
+  }
+  const s = sec(cur.sec);
+  document.getElementById("now").textContent = s.title + " · " + shown(s, cur.id);
+  const wb = document.getElementById("worlds");
+  wb.textContent = "";
+  if (state.blind) {
+    wb.textContent = "Hidden while blind is on. Mark the renders first, then turn blind off to read what each world is and which render was which.";
+  } else {
+    const dl = document.createElement("dl");
+    for (const w of Object.values(DATA.worlds)) {
+      const dt = document.createElement("dt"); dt.textContent = w.name;
+      const dd = document.createElement("dd"); dd.textContent = w.about;
+      dl.append(dt, dd);
+    }
+    wb.append(dl);
+  }
+  draw();
+}
+
+function draw() {
+  for (const cv of document.querySelectorAll("canvas[data-sec]")) {
+    const s = sec(cv.dataset.sec), g = cv.getContext("2d"), W = cv.width, H = cv.height, n = s.peaks.length;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = css("--wave");
+    s.peaks.forEach(([lo, hi], i) => { const y0 = H / 2 - hi * H * 0.44, y1 = H / 2 - lo * H * 0.44; g.fillRect(i / n * W, y0, Math.max(1, W / n), Math.max(1, y1 - y0)); });
+    const t = cur.sec === s.id ? curAudio().currentTime : (pos[s.id] || 0);
+    g.fillStyle = cur.sec === s.id ? css("--accent") : css("--ink2");
+    g.fillRect(t / s.duration * W, 0, 3, H);
+  }
+  const s = sec(cur.sec);
+  document.getElementById("time").textContent = mss(curAudio().currentTime) + " / " + mss(s.duration);
+}
+(function tick() { if (playing) { draw(); if (curAudio().ended) toggle(); } requestAnimationFrame(tick); })();
+
+document.getElementById("title").textContent = DATA.title;
+document.getElementById("intro").innerHTML = DATA.intro;  // both written by worlds_page.py, not by anyone else
+document.getElementById("outro").innerHTML = DATA.outro;
+document.getElementById("play").onclick = toggle;
+const blindBox = document.getElementById("blind");
+blindBox.checked = state.blind;
+blindBox.onchange = e => { state.blind = e.target.checked; save(); render(); };
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) toggle(); }
+  else if (e.code === "ArrowLeft") seek(curAudio().currentTime - 5);
+  else if (e.code === "ArrowRight") seek(curAudio().currentTime + 5);
+  else if (!e.metaKey && !e.ctrlKey && !e.altKey && /^[0-9]$/.test(e.key)) {
+    const s = sec(cur.sec), id = order(s)[Number(e.key)];
+    if (id) select(s.id, id);
+  }
+});
+const notes = document.getElementById("notes");
+notes.value = state.notes;
+notes.oninput = () => { state.notes = notes.value; save(); };
+document.getElementById("copy").onclick = async () => {
+  const word = { yes: "would use", close: "close", no: "no" };
+  const lines = ["Sound worlds: listening verdict" + (state.blind ? " (blind)" : "")];
+  const tally = {};
+  for (const s of DATA.sections) {
+    lines.push("", s.title + " (" + s.when + ")");
+    for (const id of order(s)) {
+      if (id === REF) continue;
+      const r = rowOf(s, id), k = rid(s.id, id), v = state.verdicts[k];
+      const t = tally[r.world] || (tally[r.world] = { rows: 0, yes: 0, close: 0, no: 0, unique: 0 });
+      t.rows++;
+      if (v) t[v]++;
+      if (state.unique[k]) t.unique++;
+      lines.push("  " + (letter(s, id) ? letter(s, id) + " = " : "") + DATA.worlds[r.world].name + " / " + r.label + ": " +
+        (word[v] || "not marked") + (state.unique[k] ? " (couldn't make this another way)" : ""));
+    }
+  }
+  // Worlds have different numbers of renders on the page, so they are ranked by the share they would use.
+  lines.push("", "By world (share of its renders you would use):");
+  const ranked = Object.entries(tally).sort((a, b) => b[1].yes / b[1].rows - a[1].yes / a[1].rows);
+  for (const [w, t] of ranked)
+    lines.push("  " + DATA.worlds[w].name + ": " + t.yes + " of " + t.rows + " would use, " + t.close + " close, " + t.no + " no, " +
+      t.unique + " couldn't make another way");
+  if (state.notes.trim()) lines.push("", "Notes:", state.notes.trim());
+  const text = lines.join("\n");
+  try { await navigator.clipboard.writeText(text); document.getElementById("copied").textContent = "Copied. Paste it into the chat."; }
+  catch (err) {
+    const ta = document.createElement("textarea"); ta.value = text; ta.readOnly = true;
+    document.getElementById("copied").textContent = "Copy was blocked; select this text and press Cmd+C:";
+    document.getElementById("copied").append(ta); ta.select();
+  }
+};
+render();
+</script>
+</body>
+</html>

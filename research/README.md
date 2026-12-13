@@ -111,10 +111,22 @@ uv run python sketches/lens_compare.py TAKE.wav out/sketches/lens-compare/rust.j
 uv run python sketches/formula_export.py out/sketches/lens-compare/rust-loop.pkl --roll 2 --out out/sketches/lens-compare
 ```
 
-**`sketches/listen.py`: slider listening page.** Serves `sketches/sliders.html`, where the founder moves swing, decay, grit and crush over the Formula voice's loop of a take while it plays, marks it would use / close / no, and copies the result for Claude. It builds the `arrange` and `render_export` examples, reads each take in `data/golden/` (again only when the take or the reader changed), renders each setting on request in about 40 ms at -16 LUFS, plays stretches of the take itself, and logs every request to `session.jsonl`, which is read with his pasted answer.
+**`sketches/world_*.py`: sound worlds.** Synthesis models the take plays, offline: no grid, loop or notes unless a world chooses one (`docs/DECISIONS.md`, "Sound comes from synthesis models the take plays"). Each renders the same four stretches of the takes in `data/golden/` (cut by `worlds_material.py`; `world_router.py` cuts the same times itself) plus a longer stretch of its own, takes the evidence from `takedown analyze`, and writes WAVs and a `notes.md` (technique, settings, measurements) to `out/sketches/worlds/<world>/`, with work files and spectrograms under `_work/` and `_png/` there.
+
+- `world_plate.py`: struck objects. Banks of 700 to 4,000 resonant modes (plate, drum head, free bar, glass rod, cracked plate, slab) struck by the onsets, rubbed by the voice and rung at the hum's pitch; a long render morphs one object into the next.
+- `world_strings.py`: 16 waveguide strings, 4 played and 12 sympathetic, bowed by the hum (or blown as a reed), struck by the hits, buzzing on obstacles; runs at 192 kHz.
+- `world_loom.py`: 4 to 8 coupled waveguide loops tuned to the hum and held near the edge of howling; the take's bands excite them, each hit bends them; `draws/` and a shuffled-hit control per stretch.
+- `world_router.py`: the take cut where it changes, each section given a different engine (struck modes, bowed modes, FM, re-tuned partials, chord clouds, grain swarms) in its own timing.
+- `world_modal_fit.py`: each hit refitted as up to 24 damped modes plus a noise residual, then pushed toward other materials. Did not pass review: it stays close to the take's own spectrum.
+
+`worlds_page.py` builds the sound-worlds listening page from `worlds.html`: one section per stretch, the take first, about five worlds after it, blind per section, verdicts tallied by world in the copy-out. Every file is levelled to -16 LUFS (stereo by its mid channel).
+
+They need the release CLI (`cargo build --release`) and the founder's takes, `data/golden/takedown0.wav` and `takedown1.wav` (gitignored).
 
 ```bash
-uv run python sketches/listen.py serve [--port 8770] [--out out/sketches/sliders]
+uv run python sketches/worlds_material.py
+uv run python sketches/world_plate.py      # likewise world_strings, world_loom, world_router, world_modal_fit; each takes 25 to 90 s
+uv run python sketches/worlds_page.py      # then open out/sketches/worlds/page/index.html
 ```
 
 **Measurement tools.**
@@ -130,7 +142,7 @@ uv run python sketches/sections.py out/sketches/TAKE-piece/form.pkl out/sketches
 - `diversity.py` measures how unlike each other renders are, by timbre (MFCC Gaussians, Mandel and Ellis 2005) and motion (fluctuation patterns, Pampalk 2006). `--pick K` chooses the K renders most unlike each other; `--pair A B` prints one distance. Its docstring explains the scale.
 - `sections.py` measures a piece section by section (level, balance, events per second, whether the render follows the sung notes) and draws each section with the notes on top. `--kinds hum whistle noise` limits it.
 
-Other files in `sketches/`: `sketch.py` (DSP helpers and the replay's three palettes), `precheck.py` (analyses a take through the CLI; its older MIDI pre-check also lives there), `page.html` (the listening page template).
+Other files in `sketches/`: `sketch.py` (DSP helpers and the replay's three palettes), `precheck.py` (analyses a take through the CLI; its older MIDI pre-check also lives there), `page.html` (the listening page template; `worlds.html` is the sectioned one).
 
 ## Opening a listening page
 

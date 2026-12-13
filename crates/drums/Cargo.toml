@@ -15,7 +15,6 @@ takedown-lens.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
-takedown-evidence.workspace = true
 takedown-render = { workspace = true, features = ["testkit"] }
 serde_json.workspace = true
 hound.workspace = true
