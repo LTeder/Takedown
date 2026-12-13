@@ -207,7 +207,10 @@ Detail and verbatim notes are in `docs/LISTENING.md`. The standing rules: reinte
 `research/` is a non-package uv project: `.python-version` 3.13 (not 3.14, for wheel availability across the scientific stack), `uv.lock` committed, mir_eval pinned to 0.8.2 exactly. Python is an evaluation and sketching tool; nothing in the shipped binary depends on it. numba is a research-only dependency for per-sample feedback loops.
 
 ### Evaluation output goes to `research/out/`, not to CI (2026-10-21)
-Scoreboards, CSVs, renders and pages go to the gitignored `research/out/`. The Python harness is not in CI: the datasets are 280 MB and no scoreboard baseline is committed. The founder's take (`research/out/sketches/01-261109_1228/original.wav`) lives only there.
+Scoreboards, CSVs, renders and pages go to the gitignored `research/out/`. The Python harness is not in CI: the datasets are 280 MB and no scoreboard baseline is committed. The founder's takes live in the gitignored `research/data/golden/` (next entry).
+
+### The founder's takes (2026-12-12)
+`research/data/golden/takedown0.wav` (179 s, 24-bit, 48 kHz) is the first take, sample for sample the file the sketches read (`01-261109_1228.wav` in his Reaper project). `research/out/sketches/01-261109_1228/original.wav` is the listening copy `render.py` writes (normalised to -16 LUFS, soft-clipped above 0.7), not an input. `takedown1.wav` (232 s, 24-bit, 48 kHz, added 2026-12-12, uncorrelated with the first) is taken to be the second take of `docs/RECORDING-PROTOCOL.md`; nothing has been tuned on it.
 
 ### Role classification and MIDI-out checks (2026-11-09)
 The hand-written SMF type 1 from `precheck.py` is at 120 BPM and 960 PPQ (Reaper's default), so no MIDI dependency is needed. Checked with mido: note times within 0.2 ms of the hits, and pitch rebuilt from the MPE bends within 1 cent of the decoded f0. This is a throwaway check, not a contract for the midi crate. The role numbers it produced are under "Hit roles".

@@ -67,7 +67,7 @@ Onsets, AVP (280 files, 9,869 annotated hits, 66 min), F1 within 25 ms:
 
 ## Local data at risk
 
-The founder's take (its 24-bit source `research/data/golden/takedown1.wav`, 179 s, 48 kHz; the sketches read a 16-bit copy, `research/out/sketches/01-261109_1228/original.wav`) and the loop (`01-261109_1228-loop/loop.pkl`) with the exports made from it (`rust-formula/formula-*.json`), which the Rust voice reads, exist only in gitignored folders on the founder's machine. Every threshold and verdict is about that take. The committed fixture is synthetic. Copy the take somewhere off this machine, or commit a small export of the loop, before changing the machine.
+The founder's first take (`research/data/golden/takedown0.wav`, 179 s, 24-bit, 48 kHz: the file the sketches read, also in his Reaper project as `01-261109_1228.wav`), the second take (`takedown1.wav`, 232 s), and the loop (`01-261109_1228-loop/loop.pkl`) with the exports made from it (`rust-formula/formula-*.json`), which the Rust voice reads, exist only in gitignored folders on the founder's machine. Every threshold and verdict is about the first take. The committed fixtures are synthetic. Copy the takes somewhere off this machine, or commit a small export of the loop, before changing the machine.
 
 ## Next
 

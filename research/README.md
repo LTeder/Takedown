@@ -56,7 +56,7 @@ For takes with no annotation, such as the founder's. Runs `takedown analyze` and
 
 ## Sound sketches
 
-Python that designs sounds from a take, to find out what is worth writing in Rust. It needs the CLI built (`cargo build --release -p takedown-cli`) and runs from `research/`. Output goes to `out/sketches/`. In the commands, `TAKE.wav` stands for a take, and output folders are named after its file name: the founder's take is `01-261109_1228`, and `out/sketches/01-261109_1228/original.wav` is a copy of it. Claude cannot hear: `measure.py`, `diversity.py` and `sections.py` check by measurement, and say nothing about whether a render sounds good.
+Python that designs sounds from a take, to find out what is worth writing in Rust. It needs the CLI built (`cargo build --release -p takedown-cli`) and runs from `research/`. Output goes to `out/sketches/`. In the commands, `TAKE.wav` stands for a take, and output folders are named after its file name: the founder's first take is `01-261109_1228` (`data/golden/takedown0.wav` is the same file), and `out/sketches/01-261109_1228/original.wav` is a listening copy of it (normalised and soft-clipped, so not an input). Claude cannot hear: `measure.py`, `diversity.py` and `sections.py` check by measurement, and say nothing about whether a render sounds good.
 
 **`sketches/render.py`: whole-take replay.** Plays the take through three palettes (rubber, crushed, struck, defined in `sketches/sketch.py`) with three variants each.
 
