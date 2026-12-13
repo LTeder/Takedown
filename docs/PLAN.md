@@ -72,12 +72,12 @@ Voice, Palette a backend plus its mangle chain and body preset                  
 ```
 
 ```
-take.wav -> evidence (built) -> lens (Python sketch; milestones 1-2) -> ControlTrack
+take.wav -> evidence (built) -> lens (hits to loop built; hum and bass to come) -> ControlTrack
          -> voice (Formula built) -> WAV
          -> MPE serialiser (not built; milestone 4) -> .mid
 ```
 
-Today the lens is Python (`research/sketches/`) and hands the Rust Formula voice a JSON export. The pipeline milestones replace that.
+Today the Rust lens finds hits, roles and the loop, but nothing in Rust joins it to a voice: the Formula voice reads a JSON export written in Python from either lens's loop, with the hum bass and the variant's remapping done there. The pipeline milestones replace that.
 
 ### Crates
 
@@ -86,12 +86,13 @@ Today the lens is Python (`research/sketches/`) and hands the Rust Formula voice
 | `core` | built, frozen: time, ids, hits, `ControlTrack`, seeds, project, edits, migrations |
 | `evidence` | built: pitch, loudness, brightness, onsets relative to the floor, noise floor |
 | `render` | built: the contract, driver, offline worker, test kit |
+| `lens` | built: hits, roles, tempo, the loop ("Take to loop in Rust"); hum and bass come with "Hum to bass in Rust" |
 | `drums` | built: the Formula voice, bit-exact against its sketch, and a reader that turns a Python export into its `ControlTrack` (`formula/lens.rs`) |
 | `cli` | built: `takedown analyze`, `takedown render EXPORT.json --voice formula` |
 | `midi` | stub: one doc line; the MPE writer and parser are milestone 4 |
 | `app` | removed; returns as a crate at milestone 7 |
 
-The general Rust lens (milestones 1 and 2) goes in a new `lens` module or crate beside `drums`, and replaces Formula's export reader as the track's source; roles live lens-side, not in `drums`. Later crates: `notes` (segmenter, key, groove), `infer` (tract, only if a model earns its place), `plugin` (nice-plug, thin), `ui` (widgets shared by app and plugin, depending on `egui` only), `py` (PyO3, if Python needs in-process calls).
+The general Rust lens (milestones 1 and 2) is the `lens` crate beside `drums`; with "One command" it replaces Formula's export reader as the track's source. Roles live lens-side, not in `drums`. Later crates: `notes` (segmenter, key, groove), `infer` (tract, only if a model earns its place), `plugin` (nice-plug, thin), `ui` (widgets shared by app and plugin, depending on `egui` only), `py` (PyO3, if Python needs in-process calls).
 
 ### Stack
 

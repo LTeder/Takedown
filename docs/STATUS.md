@@ -9,15 +9,21 @@ Where things stand now. Edited in place; history is in git. What comes next is i
 | Evidence and `takedown analyze` | pYIN pitch with separate voicing decoding, A-weighted loudness, brightness, CPP, SuperFlux onsets picked relative to the take's own noise floor (analyser v2); writes a per-frame CSV and onset candidates | `crates/evidence`, `crates/cli` | Vocadito and AVP scores below, scored by `research/eval/score.py` (mir_eval) |
 | Render contract | A backend sees only a `ControlTrack`; the driver owns block size, segments, restarts and silence after activity | `crates/render` (`render::contract`) | Property tests: block-size invariance, chunked equals monolithic, restart from every segment; mutation-checked against seven deliberate bugs; a 5,000-case soak |
 | Formula voice and `takedown render` | Formula (bytebeat on the 16th grid) behind the contract; `takedown render EXPORT.json --voice formula --out X.wav`. The input is still a Python export, not a take | `crates/drums`, `crates/cli`, `research/sketches/formula_export.py` | Parity against the Python sketch (below), measured, not heard |
+| Lens: hits, roles, tempo, loop | From a take's evidence and samples: onset events (hit, phrase accent, dropped), kick, snare and hat, the beatboxed regions, tempo and beats, the 16th grid, the 2-bar pattern and fill, swing, and the loop's hits. `cargo run --release -p takedown-lens --example loop -- TAKE.wav` prints them. No hum notes or bass yet, and `takedown render` still reads an export | `crates/lens` | Against the sketches (below), measured |
 | Python sketches | Whole-take replay, loop finder, take-as-a-piece, the replay's three palettes plus five more (formula, prepared, pulsar, breath, chaos), measurement scripts, listening page generator | `research/sketches/` | Measured by `measure.py`, `diversity.py`, `sections.py`; judged by the founder's listening (`docs/LISTENING.md`) |
-| Tests | On 2026-12-12, `cargo test --workspace`: 179 passed, 0 failed, 2 ignored (the exhaustive 2^32 `f32` round-trip in `persistence_props.rs` and an `ignore` doc example in `core/src/strict.rs`). The four property tests CLAUDE.md requires exist. CI runs fmt, clippy, build and test on macOS and Windows | `crates/*/tests`, `.github/workflows/ci.yml` | |
+| Tests | On 2026-12-12, `cargo test --workspace`: 236 passed, 0 failed, 2 ignored (the exhaustive 2^32 `f32` round-trip in `persistence_props.rs` and an `ignore` doc example in `core/src/strict.rs`). The four property tests CLAUDE.md requires exist. CI runs fmt, clippy, build and test on macOS and Windows | `crates/*/tests`, `.github/workflows/ci.yml` | |
 
 Formula parity:
 - The founder's loop, both variants (as played, double-time): 844,800 of 844,800 bytes equal the sketch's before the DC blocker. After it, the output matches within 6e-8 once 0.2 s have passed (measured; the test asserts under 1e-5) (the sketch's blocker starts from rest, the voice's carries over from the previous cycle).
 - Four synthetic arrangements (`crates/drums/tests/fixtures/formula.json`): bit-exact except in windows after an approximate pluck, which cover 0%, 3%, 0% and 12.5% of samples. A remapped arrangement can move a bass note's start, and a track can only re-pluck.
 - Output is a fixed -6 dB after the DC blocker, because a voice never sees its whole render.
 
-Not built: the MPE `.mid` writer (`crates/midi` is a stub), a Rust lens from a take to a loop, any voice but Formula, the window app, the plugin.
+Lens parity (the Rust lens against `render.py` and `loop.py` reading the same evidence):
+- Synthetic take (`crates/lens/tests/fixtures/lens.json`, from `research/sketches/lens_fixture.py`; 36 s: six bars at 104 BPM with swing 0.2, a hum, quiet clicks, a noise bed with bursts, four bars at 92 BPM): 93 events (79 hits, 7 accents, 7 dropped for peaking under 18 dB above the floor), two beat regions, loops of 4, 8 and 16 bars. Every event kind, role, tonal run, beat, window, pattern entry and loop hit equal; tempo, swing and deviations within 1e-9. Both lenses give every synthesised drum hit its true role. The fill search's last window has its own unit test against the sketch's expression, since the take's fill does not fall there.
+- The founder's first take (`research/sketches/lens_compare.py`): 433 of 433 event kinds, 370 of 370 roles, 51 of 51 roles after the backbeat split, 81 of 81 loop hits on the same 16th with the same role; tempo, swing, region, windows and split equal. The second take: 627, 501, 88 and 107, all equal. The takes are where the other drop rule (weak in both strength and rise) is checked: 20 and 36 of their dropped onsets are dropped by it alone; a synthetic sound landing between the pick's strength threshold (1.1) and the rule's (1.5) was not found.
+- The Rust-found loop of the first take rendered by Formula, against the loop the sketches found in November (`loop.pkl`, analyser v1), roll 1: same tempo, 72 hits on the same 16th and role (81 against 80), all 26 bass plucks among the old loop's 28, RMS within 0.2 dB. On `diversity.py`'s sameness measure each is the other's nearest neighbour, 0.16 apart (0.20 for roll 2; 1.0 is the median pair of a pool that includes the second take's renders), and almost all of that is motion (timbre 0.01): the swing, 0.05 against 0.21. Measured, not heard. Files under `research/out/sketches/lens-compare/`.
+
+Not built: hum notes, the key and the bassline in Rust, `takedown render take.wav`, the MPE `.mid` writer (`crates/midi` is a stub), any voice but Formula, the window app, the plugin.
 
 ## Numbers
 
@@ -45,11 +51,23 @@ Onsets, AVP (280 files, 9,869 annotated hits, 66 min), F1 within 25 ms:
 - Cost: a 10-minute 48 kHz take took 8.3 s and 306 MB peak memory (budget 600 MB). Measured before analyser v2, which holds every frame's band magnitudes until the take ends. Not re-measured.
 - Caveat: the post-max window, the backtracking rule, the default pick (60 ms refractory, 25 dB rise within 100 ms) and the floor margin (45 dB, from a sweep of 20 to 50) were chosen while looking at AVP. These numbers are optimistic.
 
+The lens on the founder's takes (`takedown-lens`'s `loop` example, release build, evidence included):
+
+| Take | Hits (kick, snare, hat) | Accents, dropped | Loop | Pattern, fill from | Time, peak memory |
+|---|---|---|---|---|---|
+| First, 179 s | 370 (67, 162, 141) | 31, 32 | 109.09 BPM, swing 0.048, 81 hits, from 0.7 to 12.7 s | 1.43 s, 5.83 s | 2.6 s, 114 MB |
+| Second, 232 s | 501 (181, 146, 174) | 68, 58 | 87.91 BPM, swing 0.060, 107 hits, from 12.5 to 29.5 s | 18.59 s, 13.12 s | 3.3 s, 137 MB |
+
+- Both split snare from hat by the backbeat: high-band ratio -10.3 against -2.4 dB (first), -10.9 against -5.1 dB (second).
+- The 16-bit listening copy of the first take gives the same tempo, windows and loop grid, swing 0.049, one more hat and one fewer snare take-wide, and one fewer dropped onset: its soft clip moves a few features near thresholds.
+- The second take was never tuned on. Its pattern opens with kicks on three 16ths in a row and its fill holds 22 hats; whether that is the performance or a misreading is unjudged.
+
 ## Open problems
 
 - Voicing collapses in noise: with white noise added, voicing recall is 82.2 at 20 dB SNR and 21.7 at 10 dB, because pYIN's voiced probability falls under the fixed 0.5 threshold. A per-take relative threshold recovers only half (45).
 - A steady tone near 59 Hz in the founder's take (probably the ceiling fan) is called voiced: 1,453 frames, 7 s, median loudness -71 dB. Same root cause.
-- Quiet-stretch onsets: 12 picked onsets peak under 20 dB above the take's floor. The lens should drop them; the detector alone barely moves the count.
+- Quiet-stretch onsets: 12 picked onsets peak under 20 dB above the take's floor. The lens drops those under 18 dB and those weak in both strength and rise (32 onsets on the first take, 58 on the second); the detector alone barely moves the count.
+- The loop's swing is a median over the pattern's few odd-16th hits (five on the first take), so it moves with which quiet hits the detector picks: the sketches' lens read 0.21 through analyser v1 and reads 0.05 through v2, on the same take and window (v2 finds two quiet snares near slots 1 and 17 and loses a late kick and a late hat). Over the whole 12 s region the same estimate gives 0.14 (v1) and 0.07 (v2). The founder heard the 0.21 loop. The Rust lens keeps the sketch's estimate; a region-wide one is a lens change to weigh on the second take.
 - The 14 s noise passage at the end of the take gets 90 onsets that peak almost as high as real hits (28 dB above the floor against 32). They rise less (25 dB against 32) and are weaker (7% against 43% have SuperFlux strength over 5), so rise and strength can separate them.
 - The whistle is unvoiced above the decoder's 1,100 Hz ceiling.
 - Formula shows little of the performance. In the Formula port check the control (his hits shuffled in role, velocity, brightness and length, times kept) was not audibly worse. Whether the performance is audible is the question for the next voice (Prepared).
@@ -71,4 +89,4 @@ The founder's first take (`research/data/golden/takedown0.wav`, 179 s, 24-bit, 4
 
 ## Next
 
-The first milestone in `docs/PLAN.md` is "Take to loop in Rust": port the loop finder and role assignment from the Python sketches into a Rust lens, so that `takedown render` reads a take and not a Python export. No new Python palettes are written until the pipeline (milestones 1 to 4) exists.
+"Hum to bass in Rust" (`docs/PLAN.md`): hum notes from the 10 most pitched seconds, the Krumhansl key fit, snapping, and bass plucks on the loop's kicks and note changes (`loop.py`: `hum_notes`, `best_key`, `snap`, the bassline in `extract`), reading `TakeHits::frames`, `TakeHits::tonal` and the loop's hits. Then "One command" builds Formula's track from a `Loop` and wires `takedown render take.wav`. No new Python palettes are written until the pipeline (milestones 1 to 4) exists.

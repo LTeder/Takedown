@@ -101,6 +101,16 @@ uv run python sketches/formula_export.py out/sketches/TAKE-loop/loop.pkl --page 
 
 `takedown render` writes a mono 32-bit float WAV. `--cycles N` (default 2) sets how many loops the track holds; the first only primes the voice's wrapping state. `--last-cycle` writes the loop the sketch renders, and `--no-dc-block` writes the exact 8-bit bytes. `--compare` reports parity: with `--raw` (a `--no-dc-block` render) it counts equal bytes; without it, it gives the difference after 0.2 s, a listening copy and a spectrogram PNG. `--fixture PATH` rewrites the committed test fixture from a synthetic loop (the path above is the one the Rust tests read): run it after changing `palettes/formula.py` or the exporter, then `cargo test -p takedown-drums` says whether the voice still matches. `--page DIR` builds the Formula port check page: the Rust voice, the Python sketch and a shuffled-hits control, blind. Parity is a measurement; the page is not needed to settle it.
 
+**`sketches/lens_fixture.py` and `sketches/lens_compare.py`: the Rust lens against the sketches.** `lens_fixture.py` synthesises a beatboxed take from a counter hash, runs this folder's lens (`render.py`, `loop.py`) on it step by step and writes `crates/lens/tests/fixtures/lens.json`; run it after changing either, then `cargo test -p takedown-lens`. `lens_compare.py` runs both lenses on a real take and prints where they agree; `--pickle` writes the Rust-found loop, with this folder's hum bass over its kicks, for `formula_export.py`.
+
+```bash
+uv run python sketches/lens_fixture.py
+cargo run --release -p takedown-lens --example loop -- TAKE.wav --json out/sketches/lens-compare/rust.json
+uv run python sketches/lens_compare.py TAKE.wav out/sketches/lens-compare/rust.json \
+    [--sketch-loop out/sketches/TAKE-loop/loop.json] [--pickle out/sketches/lens-compare/rust-loop.pkl]
+uv run python sketches/formula_export.py out/sketches/lens-compare/rust-loop.pkl --roll 2 --out out/sketches/lens-compare
+```
+
 **Measurement tools.**
 
 ```bash

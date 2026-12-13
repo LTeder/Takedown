@@ -12,7 +12,7 @@ Two facts to know first:
 ```
 take (WAV)
   -> evidence     built      crates/evidence   pitch, voicing, loudness, brightness, onsets per 5 ms frame
-  -> lens         not built  Python sketches today (research/sketches/loop.py); Rust is milestone 1 in docs/PLAN.md
+  -> lens         in part    crates/lens       hits, roles, tempo, the loop; hum and bass come next (docs/PLAN.md)
   -> ControlTrack built      crates/core       the one object both outputs come from
   -> voice        Formula    crates/drums      designed sound; Formula is the first Rust voice
   -> WAV          built      (from a Python export today)
@@ -29,13 +29,21 @@ takedown analyze take.wav --frames frames.csv --onsets onsets.csv
 
 This writes the per-frame evidence CSV and every onset candidate. Without `--frames`, the frame CSV goes to stdout. The usage line is printed for any unknown option.
 
+Find the loop in a take with the Rust lens (a measuring tool until `takedown render take.wav` exists):
+
+```bash
+cargo run --release -p takedown-lens --example loop -- take.wav [--bars 8] [--json loop.json]
+```
+
+It prints the hits by role, tempo, swing, the snare and hat split, and the pattern and fill as grids.
+
 Render the Formula voice:
 
 ```bash
 takedown render EXPORT.json --voice formula --out X.wav [--cycles N] [--last-cycle] [--no-dc-block]
 ```
 
-`EXPORT.json` is written by `research/sketches/formula_export.py` from a loop that `research/sketches/loop.py` finds in a take. So the render input still comes from Python until the pipeline milestones land. `crates/drums/tests/fixtures/formula.json` is a parity test fixture, not an export; feeding it to `render` fails. The exact commands are in [research/README.md](research/README.md). Without the founder's take, `loop.py` needs some beatbox take with a steady groove; an AVP improvisation (fetched by `research/fetch_data.py`) is the nearest public stand-in, not yet tried.
+`EXPORT.json` is written by `research/sketches/formula_export.py` from a loop that `research/sketches/loop.py`, or the Rust lens through `research/sketches/lens_compare.py --pickle`, finds in a take. So the render input still passes through Python until the pipeline milestones land. `crates/drums/tests/fixtures/formula.json` is a parity test fixture, not an export; feeding it to `render` fails. The exact commands are in [research/README.md](research/README.md). Without the founder's take, `loop.py` needs some beatbox take with a steady groove; an AVP improvisation (fetched by `research/fetch_data.py`) is the nearest public stand-in, not yet tried.
 
 The Python sketches also render a take to listening pages: the whole take replayed, an eight-bar loop through several palettes, and the take as a 41-bar piece. Open the page's `index.html` and judge by ear.
 

@@ -514,6 +514,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "takedown-lens"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "realfft",
+ "serde",
+ "serde_json",
+ "takedown-core",
+ "takedown-evidence",
+]
+
+[[package]]
 name = "takedown-midi"
 version = "0.1.0"
 

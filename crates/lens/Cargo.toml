@@ -1,0 +1,22 @@
+[package]
+name = "takedown-lens"
+description = "Takedown: the lens, from a take's evidence to hits, roles, tempo and a loop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+takedown-evidence.workspace = true
+realfft.workspace = true
+
+[dev-dependencies]
+takedown-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hound.workspace = true
+
+[lints]
+workspace = true
