@@ -6,6 +6,8 @@ What the founder's ears have taught, and how to run a listening test. Claude can
 
 Each finding names the test it came from (tests are listed in section 3).
 
+- **He wants to make presets, not grade them.** "At this point you're kind of making presets and I'm evaluating them, but I could probably make some ones of my own that would be more useful to you than binary datapoints." He asked for a tool: record or load a take, crop it, maybe quantise it, knobs for how the take is read and knobs for how it becomes sound. Standalone first; a plugin later, so keep that path open. (which sound world first)
+- **Novel and grounded beats drum-kit fit.** Of the worlds on beatbox: "Pretty weak fits for drum kit sounds, but I don't mind. I like the novelty." Of the 90 s beatbox-into-hum renders: "too ungrounded for my taste", except "the brief humming section near the end". Pitched, hum-led material carries the worlds best. (which sound world first)
 - **Synthesis and modelling, not loops and effects.** Of the Formula loop with sliders: "all slop nothingness"; half-time and double-time "don't seem to reflect those terms", the sliders "do less than they would suggest", "utilitarian kind of basic effects". He wants "a dimensional increase in the variety of sounds that are being produced from this one sample", from synthesis and modelling rather than loops, quantisation and note detection, and compute is no object: "we're going after something that's high fidelity and musical". (find the loop you'd use)
 - **Structure over timbre.** "I'm getting tired of this beat and wish there were some more abstract sections." One loop wears out by about the eighth render. After the take as a piece: "It does some cool things in abstract sections." (six ideas; the take as a piece)
 - **Pads and drones from the hummed notes read as musical.** "The background pad in E is great"; a later half "reminds me of the musicality of E". Of Breath: "solid". Of Chaos: "the drone is a good idea though". (six ideas; the take as a piece)
@@ -31,6 +33,9 @@ Each finding names the test it came from (tests are listed in section 3).
 | Chirp | Parked: close only | Nothing stood out; dropped from later tests |
 | Whole-take replay (rubber, crushed, struck) | Lost | Crushed was best tonally; all lacked musicality and rhythm |
 | Eight-bar-loop palettes (six) | Dropped | No marks recorded; about half usable, rest thin and trite, all alike |
+| Strings (sound world) | Won: 2 of 3 would use, both with the unique tick | Cello at the edge on the hum; giant bass wire on the abstract mix; "I love its ending plucky section" |
+| Feedback web and section worlds (sound worlds) | Close behind: 1 of 4 would use each, the rest close, 3 unique ticks each | Pitched choke on beatbox ("really cool", "cooler hum sounds and its percussion is cool too"); glass choir on the abstract mix ("fantastic"), its mouth hits on the hum; iron lattice on beatbox; "every section in its own world produces a cooler result" |
+| Struck objects (sound world) | Lost: 0 of 8 would use, 4 no | Drum head and steel sheet no; cracked plate and glass rod close |
 | Formula loop with sliders (swing, decay, grit, crush; three grooves) | Lost: "slop nothingness" | The grooves did not sound like their names; the sliders read as basic effects; nothing musical |
 
 Formula port check: nothing stood out (verbatim in section 3).
@@ -47,7 +52,7 @@ Pages are under `research/out/sketches/` (gitignored, on the founder's machine).
 | The take as a piece (2026-12-12) | The whole take as a 41-bar piece with abstract sections, per palette, plus a mix | Would use: Formula, Prepared, Mix. Close: Breath, Pulsar. No: Chaos | `01-261109_1228-piece/` |
 | Formula port check (2026-12-12) | The Rust Formula voice, the Python sketch and a shuffled-hits control, two variants | See below | `rust-formula/gate/` |
 | Find the loop you'd use (2026-12-12) | Both takes' Formula loops, three grooves, four sliders (swing, decay, grit, crush) re-rendered live; the second take's loop from its steady stretch only, two bars repeated | No: "slop nothingness", "utilitarian kind of basic effects" (section 1) | `sliders/` (the page is in git history) |
-| Which sound world first? (2026-12-13) | Four synthesis worlds (struck objects, strings, a feedback web, section worlds) on three 25 to 28 s stretches (hum, beatbox, breath) and three optional 90 s stretches; 19 renders, blind per section | Pending | `worlds/page/` |
+| Which sound world first? (2026-12-13) | Four synthesis worlds (struck objects, strings, a feedback web, section worlds) on three 25 to 28 s stretches (hum, beatbox, breath) and three optional 90 s stretches; 19 renders, blind per section | Strings 2 of 3 would use; feedback web and section worlds 1 of 4 each, the rest close; struck objects 0 of 8. Abstract-mix section: "the last three here are all fantastic". He took the round as "good incremental improvement in the variety and interestingness" and asked for a tool to shape sounds himself | `worlds/page/` |
 
 Formula port check, verbatim: "I'm not sure what this latest listening test was supposed to demonstrate. There's 6 takes, and each half of those seem pretty self-similar. I wouldn't say any of the 6 are standouts at all, and previous rounds have produced takes that I find to be more interesting and more usable."
 
