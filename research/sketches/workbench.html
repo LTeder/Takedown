@@ -312,6 +312,7 @@ function plan(which) {  // what to play for a source: the main file, its loop sp
 }
 function stopPlay() {
   if (!playing) return;
+  if (redo.on && onPlayedOnce) stopAgain("Stopped recording again.");  // its round waits for this playback to end
   const t = ctx.currentTime;
   for (const n of playing.nodes) {
     n.gain.gain.cancelScheduledValues(t); n.gain.gain.setValueAtTime(n.gain.gain.value, t); n.gain.gain.linearRampToValueAtTime(0, t + 0.012);
@@ -581,6 +582,7 @@ async function againRound() {
     await refreshState(); await pickTake(d.id, { start: 0, end: AGAIN_S });
     save(); refreshReading();
     while (busy) await new Promise(r => setTimeout(r, 50));
+    if (!live()) return;
     const before = current;
     await doRender("again");
     if (!live()) return;
@@ -697,10 +699,6 @@ function keyOptions() {
   KEYS.forEach((k, i) => { for (const m of ["", "m"]) { const o = document.createElement("option"); o.value = i + m; o.textContent = k + m; sel.append(o); } });
 }
 const projKey = () => { const v = $("pkey").value; return v === "" ? null : { root: parseInt(v), minor: v.endsWith("m"), name: KEYS[parseInt(v)] + (v.endsWith("m") ? "m" : "") }; };
-function trackTag() {  // tempo, key and length, for the names of kept files
-  const p = prep(), k = projKey();
-  return [p.fit_bpm ? p.fit_bpm + "bpm" : "", k ? k.name : "", p.bars ? p.bars + "bars" : ""].filter(Boolean).join("-");
-}
 function trackShown() {  // a track's tempo sets the speed: the speed slider steps aside
   const fit = !!prep().fit_bpm, sp = $("prepKnobsA").firstElementChild;
   if (sp) { sp.style.opacity = fit ? 0.45 : 1; sp.title = fit ? "Set by the track's tempo" : ""; }
@@ -718,8 +716,8 @@ $("fitKey").onclick = async () => {
     if (!r.key) return say("No hummed notes in this stretch to find a key in: transpose by ear.", true);
     const target = r.key.minor === k.minor ? k.root : (k.root + (k.minor ? 3 : -3) + 12) % 12;  // a relative key when the modes differ
     const shift = ((target - r.key.root + 18) % 12) - 6;
-    const t = clamp(prepVals.transpose + shift, -12, 12);
-    if (!shift) return say("Your take as read is already in " + r.key.name + ", which fits " + k.name + ".");
+    const t = clamp((readingNow.prep.transpose || 0) + shift, -12, 12);  // from the transposition this key was read at
+    if (t === prepVals.transpose) return say(shift ? "Already transposed to fit " + k.name + ": wait for the new reading." : "Your take as read is already in " + r.key.name + ", which fits " + k.name + ".");
     prepVals.transpose = t; drawPrep(); prepChanged();
     say("Your hum reads as " + r.key.name + ": transposed " + (shift > 0 ? "+" : "") + shift + " to fit " + k.name + ".");
   } catch (e) { say("Could not read the key: " + e.message, true); }
@@ -895,14 +893,16 @@ function nearby(tries) {
   if (!world) return;
   const a = anchorNow(), here = current && current.world === world.id ? current : null;
   const ref = a || here;  // a keep, else the last render (measured on the reading on screen)
-  const target = +$("nearSize").value || 0.2, from = ref ? ref.knobs : knobs;
+  const target = +$("nearSize").value || 0.2, from = {};
+  const fits = (k, v) => k.kind === "choice" ? k.choices.includes(v) : typeof v === "number" && isFinite(v) && v >= k.lo && v <= k.hi;
+  for (const k of world.knobs) { const v = ref && ref.knobs ? ref.knobs[k.id] : undefined; from[k.id] = fits(k, v) ? v : knobs[k.id]; }  // a keep from before a knob changed
   const steps = nearStep[world.id] = nearStep[world.id] || {};
   const step = (steps[target] || target * 0.35) * Math.pow(1.6, tries);  // starts where "a little / some / a lot" used to be, then follows what it measures
   if (a) { startName = a.start; $("seed").value = a.seed || 0; const o = [...$("start_pt").options].find(o => o.value.slice(2) === a.start); if (o) $("start_pt").value = o.value; }
-  knobs = { ...knobs, ...from };
+  knobs = { ...from };
   for (const k of world.knobs) if (k.kind !== "choice" && k.id !== "base") knobs[k.id] = fromPos(k, toPos(k, from[k.id]) + step * (k.nearby || 1) * gauss());
   drawKnobs(); save();
-  doRender("nearby", { anchor: ref && { world: world.id, start: ref.start, knobs: ref.knobs, seed: ref.seed }, target, step, tries });
+  doRender("nearby", { anchor: ref && { world: world.id, start: ref.start, knobs: from, seed: ref.seed }, target, step, tries });
 }
 
 // ---------------------------------------------------------------- rendering
@@ -1069,7 +1069,7 @@ $("openKept").onclick = () => api("/api/open-kept", {}).catch(e => say(e.message
 async function toggleKeep(h) {
   const on = !keptIds().has(h.id);
   try {
-    S.kept = await api("/api/keep", { render: h.id, keep: on, start: h.start, root: projRoot(), tag: trackTag(), bpm: prep().fit_bpm });
+    S.kept = await api("/api/keep", { render: h.id, keep: on, start: h.start, root: projRoot() });
     const d = on && S.kept.find(k => k.id === h.id);
     say(on ? "Kept: copied to the kept folder" + (d && d.mid ? ", with the reading as MIDI" + (d.kick ? ", the kick layer" : "") + (d.loop ? " and the bars as a loop" : "") : "") + "." : "No longer kept.");
   }

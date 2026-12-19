@@ -230,7 +230,8 @@ def do_render(req: dict) -> dict:
                 y, held = level_render(y, sr)
                 write_wav(out, y, sr)
                 audition.save(RENDERS / f"{rid}.feat.npz", audition.features(y, sr))  # for Nearby and near-duplicates
-                broken = audition.failures(y, sr, render.read_mono(wav)[1])  # what the overnight batch filters; Surprise and Nearby skip it
+                body = int(round(info["bars_s"] * sr)) if info.get("bars_s") else len(y)  # the bars, not the tail fading to silence
+                broken = audition.failures(y[:body], sr, render.read_mono(wav)[1][:body])  # what the overnight batch filters; Surprise and Nearby skip it
                 take_prep.write_text(meta, json.dumps({"id": rid, "world": wid, "knobs": knobs, "seed": seed, "take": req.get("take"),
                                                        "prep": asdict(prep), "prepared": wav.stem, "reading": info, "held_back_db": held,
                                                        "failures": broken,
@@ -244,6 +245,7 @@ def do_render(req: dict) -> dict:
     return {**d, "url": f"/audio/render/{rid}.wav", "prepared_url": f"/audio/prepared/{d['prepared']}.wav", "cached": cached, **extra}
 
 
+EXPORT: Path | None = None  # --export: kept sound files are also copied here
 FEATS: dict[str, audition.Feature] = {}  # render id -> features, as measured once (a render id names fixed audio)
 
 
@@ -284,10 +286,15 @@ def compare(rid: str, ask, req: dict) -> dict:
     out = {}
     a = ask.get("anchor")
     if isinstance(a, dict) and a.get("world") == req.get("world"):
-        ref = do_render({**req, "start": a.get("start", ""), "knobs": a.get("knobs"), "seed": a.get("seed", 0), "compare": None, "reference": True})
-        fa = features_of(ref["id"]) if ref["id"] != rid else f
-        out["anchor_distance"] = round(audition.distance(f, fa), 3)
-        out["anchor_render"] = ref["id"]
+        try:  # the keep may not render on this stretch (or no longer fit its world's knobs): then there is no distance, and the render stands
+            ref = do_render({**req, "start": a.get("start", ""), "knobs": a.get("knobs"), "seed": a.get("seed", 0), "compare": None, "reference": True})
+        except (ValueError, RuntimeError) as e:
+            out["anchor_note"] = str(e)[:200]
+        else:
+            fa = features_of(ref["id"]) if ref["id"] != rid else f
+            if fa is not None:
+                out["anchor_distance"] = round(audition.distance(f, fa), 3)
+                out["anchor_render"] = ref["id"]
     heard = [str(h) for h in (ask.get("heard") or [])[:200]]  # a render heard before is the same sound: distance 0
     best, at = float("inf"), None
     for h in heard:
@@ -435,9 +442,11 @@ def kept() -> list[dict]:
     out = []
     for p in sorted(KEPT.glob("*.json")):
         try:
-            out.append(json.loads(p.read_text()))
+            d = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
+        if isinstance(d, dict) and isinstance(d.get("id"), str) and isinstance(d.get("file"), str) and isinstance(d.get("prep"), dict):
+            out.append(d)
     return out
 
 
@@ -453,22 +462,32 @@ def keep(req: dict) -> list[dict]:
         for d in old:
             for suffix in (".wav", ".json", ".mid", ".kick.wav", ".loop.wav"):
                 (KEPT / (d["file"] + suffix)).unlink(missing_ok=True)
+                if EXPORT:
+                    (EXPORT / (d["file"] + suffix)).unlink(missing_ok=True)
     else:
         if not ((RENDERS / f"{rid}.json").exists() and (RENDERS / f"{rid}.wav").exists()):
             raise ValueError("that render's file is gone: render it again to keep it")
         d = json.loads((RENDERS / f"{rid}.json").read_text())
         name = WORLD[d["world"]].SPEC.name if d["world"] in WORLD else d["world"]
         start = re.sub(r"[^A-Za-z0-9]+", "-", str(req.get("start", "")))[:40].strip("-")
-        tag = re.sub(r"[^A-Za-z0-9#]+", "-", str(req.get("tag", "")))[:40].strip("-").replace("#", "s")  # tempo, key and bars, for Media Explorer
+        rd, pp = d.get("reading") or {}, d.get("prep") or {}
+        try:
+            r, why = read_prepared(d["prepared"]), None
+        except (OSError, ValueError) as e:  # the prepared take may have been cleared
+            r, why = None, e
+        key = ((r or {}).get("key") or {}).get("name", "")
+        track = pp.get("fit_bpm") or pp.get("bars")
+        tag = "-".join(x for x in (f"{float(rd['read_bpm']):g}bpm" if track and rd.get("read_bpm") else "", key.replace("#", "s"),
+                                   f"{int(pp['bars'])}bars" if pp.get("bars") else "") if x)  # the render's tempo, key and bars, for Media Explorer
         stamp = datetime.now()
         file = re.sub(r"-+", "-", f"{name}-{start}-{tag}-{stamp:%Y-%m-%d-%H%M%S}-{rid[:6]}".replace(" ", "-")).lower()
         KEPT.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(RENDERS / f"{rid}.wav", KEPT / f"{file}.wav")
         extra = {}
-        try:  # the reading as MIDI, and the kick layer, beside the render (the prepared take may have been cleared)
-            r = read_prepared(d["prepared"])
-            rd = d.get("reading") or {}
-            bpm = float(rd.get("read_bpm") or 0) or float(req.get("bpm") or 0) or 120.0  # the tempo of the take as read
+        try:  # the reading as MIDI, and the kick layer, beside the render
+            if r is None:
+                raise ValueError(why)
+            bpm = float(rd.get("read_bpm") or 0) or 120.0  # the tempo of the take as read
             reading.write_mid(KEPT / f"{file}.mid", r, bpm)
             extra["mid"] = f"{file}.mid"
             if any(h["role"] == "kick" for h in r["hits"]):
@@ -481,13 +500,21 @@ def keep(req: dict) -> list[dict]:
                 y = y.astype(np.float64) / 32768.0
                 n = int(round(rd["bars_s"] * sr))
                 lp, tail = y[:n].copy(), y[n:]
-                lp[: min(len(tail), n)] += tail[: min(len(tail), n)]
+                for i in range(0, len(tail), n):  # a tail longer than the bars wraps round again
+                    lp[: len(tail[i : i + n])] += tail[i : i + n]
+                peak = float(np.abs(lp).max())
+                if peak > 0.999:
+                    lp *= 0.999 / peak
                 write_wav(KEPT / f"{file}.loop.wav", lp, sr)
                 extra["loop"] = f"{file}.loop.wav"
         except (OSError, ValueError) as e:
             extra["export_note"] = f"no MIDI or kick layer: {e}"
         take_prep.write_text(KEPT / f"{file}.json", json.dumps({**d, "file": file, "start": str(req.get("start", ""))[:80],
                                                                  "kept": stamp.isoformat(timespec="seconds"), **extra}, indent=1) + "\n")
+        if EXPORT:  # a copy of the sound files where Reaper's Media Explorer looks; kept/ stays the record
+            EXPORT.mkdir(parents=True, exist_ok=True)
+            for f in [f"{file}.wav", *(extra[k] for k in ("mid", "kick", "loop") if k in extra)]:
+                shutil.copyfile(KEPT / f, EXPORT / f)
     log("keep", render=rid, keep=bool(req.get("keep")))
     return kept()
 
@@ -709,13 +736,13 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--no-warm", action="store_true", help="skip rendering each world once at start")
     ap.add_argument("--out", type=Path, default=OUT, help="where renders, presets, kept renders and the log go (default %(default)s)")
-    ap.add_argument("--export", type=Path, help="where kept renders go instead of OUT/kept: a folder Reaper's Media Explorer shows")
+    ap.add_argument("--export", type=Path, help="also copy kept renders (with their MIDI, kick layer and loop) here: a folder Reaper's Media Explorer shows")
     a = ap.parse_args()
     set_out(a.out.resolve())
     if a.export:
-        global KEPT
-        KEPT = a.export.expanduser().resolve()
-        print(f"kept renders go to {KEPT}")
+        global EXPORT
+        EXPORT = a.export.expanduser().resolve()
+        print(f"kept renders are also copied to {EXPORT}")
     sys.stdout.reconfigure(line_buffering=True)  # its lines show as they happen, also when logged to a file
     check_page()
     if not world_api.BIN.exists():

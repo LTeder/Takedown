@@ -33,6 +33,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import sys
 import time
 from collections import Counter
@@ -134,6 +135,7 @@ def init(scratch: str, feats: str) -> None:
     workbench.set_out(SCRATCH)
     world_api.CACHE = SCRATCH / "_analysis"
     workbench.log = quiet
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C is the main process's: a worker finishes its render
     workbench.load_worlds()
 
 
@@ -223,13 +225,20 @@ def run(a: argparse.Namespace) -> None:
                         rate = n_new / (time.time() - t0) * 3600
                         print(f"{n_new} rendered ({rate:.0f} an hour); " + ", ".join(f"{k} {v}" for k, v in fails.most_common()), flush=True)
         except KeyboardInterrupt:
-            stop = True
-            print("stopping: keeping the renders in flight that finish, then the sheet")
-            for f in wait(flying).done:
+            stop, first = True, time.time()
+            print("stopping: keeping the renders in flight that finish, then the sheet (Ctrl-C again to quit without it)", flush=True)
+            while flying:
                 try:
-                    log.write(json.dumps(f.result()) + "\n")
-                except Exception:  # noqa: BLE001 - a worker stopped by the same interrupt
-                    pass
+                    finished, flying = wait(flying, return_when=FIRST_COMPLETED)
+                except KeyboardInterrupt:  # `uv run` passes the terminal's Ctrl-C on again: the same one, unless it comes later
+                    if time.time() - first > 2:
+                        raise
+                    continue
+                for f in finished:
+                    try:
+                        log.write(json.dumps(f.result()) + "\n")
+                    except Exception:  # noqa: BLE001 - one broken render must not lose the rest
+                        pass
     shutil.rmtree(scratch, ignore_errors=True)
     make_sheet(a, here)
 
@@ -287,9 +296,9 @@ def make_sheet(a: argparse.Namespace, here: Path) -> None:
              "pool": {"rendered": len(recs), "ok": len(ok), "failed": dict(failed),
                       "worlds": dict(Counter(r["world"] for r in ok)), "seed": a.seed}}
     by_i = {r["i"]: j for j, r in enumerate(ok)}
-    closest = lambda fs: min(audition.distance(x, y) for k, x in enumerate(fs) for y in fs[k + 1 :])  # noqa: E731
+    closest = lambda fs: round(min(audition.distance(x, y) for k, x in enumerate(fs) for y in fs[k + 1 :]), 3) if len(fs) > 1 else None  # noqa: E731
     groups = sorted({g for _, g in picked})
-    sheet["pool"]["closest_pair"] = {g: round(closest([feats[by_i[r["i"]]] for r, gg in picked if gg == g]), 3) for g in groups}
+    sheet["pool"]["closest_pair"] = {g: closest([feats[by_i[r["i"]]] for r, gg in picked if gg == g]) for g in groups}
     take_prep.write_text(workbench.OUT / "sheets" / f"{a.name}.json", json.dumps(sheet, indent=1) + "\n")
     print(f"sheet {a.name}: {len(items)} renders; closest pair within each group: "
           + ", ".join(f"{g} {v}" for g, v in sheet["pool"]["closest_pair"].items()) + " (1.0 is a typical pair of his renders)")

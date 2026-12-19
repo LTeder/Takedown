@@ -325,6 +325,8 @@ def prepare(source: Path, prep: Prep) -> tuple[Path, dict]:
             info["note"] = "too few onsets to find a tempo: left as played"
         if counted:
             info["read_bpm"] = round(counted * speed, 3)  # the tempo of the take as read, after speed
+    if len(x) / SR / speed > MAX_READ_S + 1e-6:  # a fitted speed or whole bars can lengthen what the crop allowed
+        raise ValueError(f"read at {speed:.2f}× this would last {len(x) / SR / speed:.0f} s, over {MAX_READ_S:.0f}: crop less, choose fewer bars or a faster tempo")
     x, filled = fill_silence(x)
     if filled:
         info["room_tone_ms"] = round(filled / SR * 1000)
