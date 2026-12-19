@@ -83,7 +83,8 @@
         <button id="srcRaw" data-src="raw">Raw</button><button id="srcRead" data-src="read">As read</button><button id="srcRender" data-src="render">Render</button><button id="srcPrev" data-src="prev">Previous</button>
       </span>
       <span id="overlays"><label class="small" title="A click on every hit the world hears, under As read, Render and Previous"><input type="checkbox" id="ovClicks"> clicks on hits</label>
-      <label class="small" title="A sine on the pitch the world hears, under As read, Render and Previous"><input type="checkbox" id="ovSine"> sine on pitch</label><span id="ovNote" class="small muted"></span></span>
+      <label class="small" title="A sine on the pitch the world hears, under As read, Render and Previous"><input type="checkbox" id="ovSine"> sine on pitch</label>
+      <label class="small" title="A click and a sub tuned to the key on every kick the lens finds, under As read, Render and Previous. Every kept render gets it as its own file, with the reading as MIDI."><input type="checkbox" id="ovKick"> kick layer</label><span id="ovNote" class="small muted"></span></span>
       <label class="small"><input type="checkbox" id="loop" checked> loop</label>
       <span class="gap"></span>
       <button id="keepCur" title="Keep this render: it is copied to the kept folder with a name that says what it is (K)">☆ Keep</button>
@@ -218,7 +219,7 @@ const save = () => {
     localStorage.setItem(KEY, JSON.stringify({ take: take && take.id, crop, prepVals, grid: $("grid").value, bpm: $("bpm").value, world: world && world.id,
       knobs, start: $("start_pt").value, startName, seed: $("seed").value, current: current && current.id,
       history: history.slice(0, 300).map(h => ({ ...h, reading: h.reading && { ...h.reading, hits: undefined, moved_to: undefined, grid: undefined } })),
-      previous: previous && previous.id, source, clicks: $("ovClicks").checked, sine: $("ovSine").checked }));
+      previous: previous && previous.id, source, clicks: $("ovClicks").checked, sine: $("ovSine").checked, kick: $("ovKick").checked }));
   } catch (e) {}
 };
 
@@ -307,7 +308,16 @@ function stopPlay() {
   playing = null;
   $("play").textContent = "Play";
 }
-function overlayLevel(kind) { return kind === "clicks" ? ($("ovClicks").checked ? 0.8 : 0) : kind === "sine" ? ($("ovSine").checked ? 0.8 : 0) : 1; }
+function overlayLevel(kind) { return kind === "clicks" ? ($("ovClicks").checked ? 0.8 : 0) : kind === "sine" ? ($("ovSine").checked ? 0.8 : 0) : kind === "kick" ? ($("ovKick").checked ? 1 : 0) : 1; }
+const projRoot = () => "";  // the project's key, when one is set: the kick layer's root
+const layerCache = new Map();
+function layerOf(preparedUrl) {
+  const id = (preparedUrl || "").match(/([0-9a-f]{20})\.wav$/), root = projRoot();
+  if (!id) return Promise.reject(new Error("no take as read"));
+  const key = id[1] + ":" + root;
+  if (!layerCache.has(key)) { const p = api("/api/layer?prepared=" + id[1] + "&root=" + root); p.catch(() => layerCache.delete(key)); layerCache.set(key, p); }
+  return layerCache.get(key);
+}
 let playAsk = 0;
 async function startPlay(which, offset, once) {
   const p = plan(which);
@@ -320,6 +330,13 @@ async function startPlay(which, offset, once) {
       const h = await hearsOf(p.overlay);
       over = [["clicks", await buffer(h.clicks_url)], ["sine", await buffer(h.sine_url)]];
     } catch (e) { over = []; say("The clicks and sine could not be made for this one: " + e.message, true); }
+  }
+  if (p.overlay && $("ovKick").checked) {
+    try {
+      const L = await layerOf(p.overlay);
+      over.push(["kick", await buffer(L.url)]);
+      say("Kick layer: " + L.kicks + " kick" + (L.kicks === 1 ? "" : "s") + ", sub on " + L.root + (L.key ? " (the reading's key is " + L.key + ")" : " (no hummed key: E)") + ".");
+    } catch (e) { say("The kick layer could not be made for this one: " + e.message, true); }
   }
   if (ask !== playAsk) return;  // a later choice won
   await ctx.resume();
@@ -367,10 +384,10 @@ for (const b of document.querySelectorAll("[data-src]")) b.onclick = () => switc
 $("playCrop").onclick = async () => { source = "raw"; showSource(); try { await startPlay("raw", 0); } catch (e) { say("Could not play: " + e.message, true); } };
 async function restartHere() { if (playing) { const w = playing.which; await startPlay(w, position()); } }
 $("loop").onchange = restartHere;
-for (const id of ["ovClicks", "ovSine"]) $(id).onchange = async () => {
+for (const id of ["ovClicks", "ovSine", "ovKick"]) $(id).onchange = async () => {
   save();
   if (!playing) return;
-  const kind = id === "ovClicks" ? "clicks" : "sine", n = playing.nodes.find(n => n.kind === kind);
+  const kind = { ovClicks: "clicks", ovSine: "sine", ovKick: "kick" }[id], n = playing.nodes.find(n => n.kind === kind);
   if (n) { n.gain.gain.cancelScheduledValues(ctx.currentTime); n.gain.gain.setTargetAtTime(overlayLevel(kind), ctx.currentTime, 0.01); }
   else if ($(id).checked) await restartHere();  // the stems were not loaded: start them in step
 };
@@ -960,7 +977,11 @@ function sheetOptions() {
 $("openKept").onclick = () => api("/api/open-kept", {}).catch(e => say(e.message, true));
 async function toggleKeep(h) {
   const on = !keptIds().has(h.id);
-  try { S.kept = await api("/api/keep", { render: h.id, keep: on, start: h.start }); say(on ? "Kept: copied to the kept folder." : "No longer kept."); }
+  try {
+    S.kept = await api("/api/keep", { render: h.id, keep: on, start: h.start, root: projRoot() });
+    const d = on && S.kept.find(k => k.id === h.id);
+    say(on ? "Kept: copied to the kept folder" + (d && d.mid ? ", with the reading as MIDI" + (d.kick ? " and the kick layer" : "") : "") + "." : "No longer kept.");
+  }
   catch (e) { say("Could not keep it: " + e.message, true); }
   drawHistory(); showKeep();
 }
@@ -1022,7 +1043,7 @@ function restore() {  // knobs, starting point, variation and render history fro
   current = history.find(h => h.id === saved.current) || null;
   previous = history.find(h => h.id === saved.previous) || null;
   if (["raw", "read", "render", "prev"].includes(saved.source)) source = saved.source;
-  $("ovClicks").checked = !!saved.clicks; $("ovSine").checked = !!saved.sine;
+  $("ovClicks").checked = !!saved.clicks; $("ovSine").checked = !!saved.sine; $("ovKick").checked = !!saved.kick;
   if (!world || saved.world !== world.id || !saved.knobs || typeof saved.knobs !== "object") return;
   try { world.knobs.forEach(k => { const v = saved.knobs[k.id]; if (k.kind === "choice" ? !k.choices.includes(v) : !(typeof v === "number" && v >= k.lo && v <= k.hi)) throw 0; }); }
   catch (e) { return; }

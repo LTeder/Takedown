@@ -39,6 +39,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import reading  # noqa: E402
 import render  # noqa: E402
 import take_prep  # noqa: E402
 import world_api  # noqa: E402
@@ -304,6 +305,45 @@ def hears(pid: str) -> dict:
     return {**json.loads(meta.read_text()), "clicks_url": f"/audio/hears/{pid}.clicks.wav", "sine_url": f"/audio/hears/{pid}.sine.wav"}
 
 
+def read_prepared(pid: str) -> dict:
+    """The reading of a prepared take (reading.read: hits with roles, notes, key), cached beside its stems."""
+    if not re.fullmatch(r"[0-9a-f]{20}", pid):
+        raise ValueError("bad prepared take id")
+    wav, meta = take_prep.OUT / f"{pid}.wav", HEARS / f"{pid}.reading.json"
+    if not wav.is_file():
+        raise ValueError("that prepared take is gone: render again")
+    if not meta.exists():
+        with LOCK:
+            if not meta.exists():
+                take_prep.write_text(meta, json.dumps(reading.read(wav)))
+    return json.loads(meta.read_text())
+
+
+def root_of(r: dict, root) -> int | None:
+    """The kick layer's root: the one asked for (the project's key), else the reading's key, else none (reading's default)."""
+    if root not in (None, ""):
+        k = int(root)
+        if not 0 <= k < 12:
+            raise ValueError("root is 0 to 11 (C to B)")
+        return k
+    return r["key"]["root"] if r.get("key") else None
+
+
+def layer(pid: str, root) -> dict:
+    """The kick layer under a prepared take: a click and a tuned sub on every kick the lens finds."""
+    r = read_prepared(pid)
+    k = root_of(r, root)
+    wav = HEARS / f"{pid}.kick{'' if k is None else k}.wav"
+    if not wav.exists():
+        with LOCK:
+            if not wav.exists():
+                take_prep.write(wav, reading.kick_layer(r, take_prep.SR, k))
+    n = sum(h["role"] == "kick" for h in r["hits"])
+    name = reading.NAMES[reading.DEFAULT_ROOT if k is None else k]
+    return {"url": f"/audio/hears/{wav.stem}.wav", "kicks": n, "root": name, "key": r["key"]["name"] if r.get("key") else None,
+            "roles": {role: sum(h["role"] == role for h in r["hits"]) for role in reading.GM}}
+
+
 def kept() -> list[dict]:
     out = []
     for p in sorted(KEPT.glob("*.json")):
@@ -324,7 +364,7 @@ def keep(req: dict) -> list[dict]:
         return kept()
     if not req.get("keep"):
         for d in old:
-            for suffix in (".wav", ".json"):
+            for suffix in (".wav", ".json", ".mid", ".kick.wav"):
                 (KEPT / (d["file"] + suffix)).unlink(missing_ok=True)
     else:
         if not ((RENDERS / f"{rid}.json").exists() and (RENDERS / f"{rid}.wav").exists()):
@@ -336,8 +376,19 @@ def keep(req: dict) -> list[dict]:
         file = re.sub(r"-+", "-", f"{name}-{start}-{stamp:%Y-%m-%d-%H%M%S}-{rid[:6]}".replace(" ", "-")).lower()
         KEPT.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(RENDERS / f"{rid}.wav", KEPT / f"{file}.wav")
+        extra = {}
+        try:  # the reading as MIDI, and the kick layer, beside the render (the prepared take may have been cleared)
+            r = read_prepared(d["prepared"])
+            bpm = float(req.get("bpm") or 0) or float((d.get("reading") or {}).get("bpm") or 0) or 120.0
+            reading.write_mid(KEPT / f"{file}.mid", r, bpm)
+            extra["mid"] = f"{file}.mid"
+            if any(h["role"] == "kick" for h in r["hits"]):
+                shutil.copyfile(HEARS / (layer(d["prepared"], req.get("root"))["url"].split("/")[-1]), KEPT / f"{file}.kick.wav")
+                extra["kick"] = f"{file}.kick.wav"
+        except (OSError, ValueError) as e:
+            extra["export_note"] = f"no MIDI or kick layer: {e}"
         take_prep.write_text(KEPT / f"{file}.json", json.dumps({**d, "file": file, "start": str(req.get("start", ""))[:80],
-                                                                 "kept": stamp.isoformat(timespec="seconds")}, indent=1) + "\n")
+                                                                 "kept": stamp.isoformat(timespec="seconds"), **extra}, indent=1) + "\n")
     log("keep", render=rid, keep=bool(req.get("keep")))
     return kept()
 
@@ -464,13 +515,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(preview(q.get("id", ""))[0])
             if u.path == "/api/hears":
                 return self.json(hears(q.get("prepared", "")))
+            if u.path == "/api/layer":
+                return self.json(layer(q.get("prepared", ""), q.get("root")))
             m = re.fullmatch(r"/audio/(render|prepared)/([0-9a-f]{20})\.wav", u.path)
             if m:
                 path = (RENDERS if m[1] == "render" else take_prep.OUT) / f"{m[2]}.wav"
                 if m[1] == "render" and not path.exists():  # a kept render outlives the render cache
                     path = next((KEPT / (d["file"] + ".wav") for d in kept() if d.get("id") == m[2]), path)
                 return self.file(path)
-            m = re.fullmatch(r"/audio/hears/([0-9a-f]{20})\.(clicks|sine)\.wav", u.path)
+            m = re.fullmatch(r"/audio/hears/([0-9a-f]{20})\.(clicks|sine|kick\d{0,2})\.wav", u.path)
             if m:
                 return self.file(HEARS / f"{m[1]}.{m[2]}.wav")
             return self.json({"error": "not found"}, 404)

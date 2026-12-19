@@ -268,10 +268,10 @@ def take_pattern(hits: list[dict], grid: np.ndarray, b: int) -> list[dict]:
     return sorted(out.values(), key=lambda p: (p["slot"], p["hit"]["role"]))
 
 
-def hum_notes(fr: np.ndarray, tonal: np.ndarray) -> list[tuple[float, float, float, float]]:
-    """(start s, end s, midi float, brightness) for the 10 s with the most pitched sound."""
+def hum_notes(fr: np.ndarray, tonal: np.ndarray, window_s: float | None = 10) -> list[tuple[float, float, float, float]]:
+    """(start s, end s, midi float, brightness) for the 10 s with the most pitched sound (`window_s`; None: the whole take)."""
     n = len(fr)
-    w = 10 * FRAME_HZ
+    w = n if window_s is None else int(window_s * FRAME_HZ)
     if n <= w:
         a = 0
     else:
