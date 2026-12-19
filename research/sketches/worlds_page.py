@@ -2,8 +2,8 @@
 
     uv run python sketches/worlds_page.py
 
-Reads the renders the world sketches wrote (world_plate.py, world_strings.py,
-world_loom.py, world_router.py) under out/sketches/worlds/, levels every file
+Reads the renders the world sketches wrote (world_strings.py, world_loom.py,
+world_router.py, and world_plate.py before struck objects was dropped) under out/sketches/worlds/, levels every file
 to -16 LUFS, and writes out/sketches/worlds/page/index.html with the WAVs
 beside it. Open it from disk. Each section is one stretch of the take: the
 take as played first, then the same stretch through several worlds, so

@@ -60,7 +60,7 @@ def set_out(out: Path) -> None:
 
 
 set_out(ROOT / "out" / "workbench")
-WORLDS = ["strings", "loom", "router", "plate"]  # the order the page offers them: the founder's verdicts, best first
+WORLDS = ["strings", "loom", "router"]  # the order the page offers them: the founder's verdicts, best first (struck objects was dropped)
 PRESET_FORMAT = {"format": "takedown-preset", "version": 1}
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_JSON = 256 * 1024
@@ -223,7 +223,7 @@ def do_render(req: dict) -> dict:
                     raise RuntimeError("the world returned NaN or infinity")
                 if np.abs(y).max() < 1e-6:
                     raise ValueError("these settings made no sound from this stretch: some settings need your hits or your hum to play them "
-                                     "(raise a knob that answers them, such as Hits or Sing along), or choose another stretch")
+                                     "(raise a knob that answers them), or choose another stretch")
                 y, held = level_render(y, sr)
                 write_wav(out, y, sr)
                 take_prep.write_text(meta, json.dumps({"id": rid, "world": wid, "knobs": knobs, "seed": seed, "take": req.get("take"),

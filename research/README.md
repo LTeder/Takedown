@@ -113,7 +113,6 @@ uv run python sketches/formula_export.py out/sketches/lens-compare/rust-loop.pkl
 
 **`sketches/world_*.py`: sound worlds.** Synthesis models the take plays, offline: no grid, loop or notes unless a world chooses one (`docs/DECISIONS.md`, "Sound comes from synthesis models the take plays"). Each renders the same four stretches of the takes in `data/golden/` (cut by `worlds_material.py`; `world_router.py` cuts the same times itself) plus a longer stretch of its own, takes the evidence from `takedown analyze`, and writes WAVs and a `notes.md` (technique, settings, measurements) to `out/sketches/worlds/<world>/`, with work files and spectrograms under `_work/` and `_png/` there.
 
-- `world_plate.py`: struck objects. Banks of 700 to 4,000 resonant modes (plate, drum head, free bar, glass rod, cracked plate, slab) struck by the onsets, rubbed by the voice and rung at the hum's pitch; a long render morphs one object into the next.
 - `world_strings.py`: 16 waveguide strings, 4 played and 12 sympathetic, bowed by the hum (or blown as a reed), struck by the hits, buzzing on obstacles; runs at 192 kHz.
 - `world_loom.py`: 4 to 8 coupled waveguide loops tuned to the hum and held near the edge of howling; the take's bands excite them, each hit bends them; `draws/` and a shuffled-hit control per stretch.
 - `world_router.py`: the take cut where it changes, each section given a different engine (struck modes, bowed modes, FM, re-tuned partials, chord clouds, grain swarms) in its own timing.
@@ -125,11 +124,11 @@ They need the release CLI (`cargo build --release`) and the founder's takes, `da
 
 ```bash
 uv run python sketches/worlds_material.py
-uv run python sketches/world_plate.py      # likewise world_strings, world_loom, world_router, world_modal_fit; each takes 25 to 90 s
+uv run python sketches/world_strings.py    # likewise world_loom, world_router, world_modal_fit; each takes 25 to 90 s
 uv run python sketches/worlds_page.py      # then open out/sketches/worlds/page/index.html
 ```
 
-**`sketches/workbench.py`: the workbench.** A local page for shaping sounds: pick a take from `data/golden/`, record one in the browser or load a WAV (both saved to `data/takes/`, gitignored), crop it to 2 to 90 s, choose how it is read (speed, transpose, and quantise to a grid with a strength, a swing and a found or tapped tempo; `take_prep.py`), then render it through one of four worlds with that world's knobs, starting points and variation seed. It plays the raw stretch, the take as read, the render and the one before on one clock and at one loudness (switching keeps the moment, also across a speed or crop change), with a click on each hit and a sine on the pitch the world hears, drawn with the grid and where quantise moved each hit. Surprise me and Nearby search a world; renders worth keeping are copied to `out/workbench/kept/` (K), and knob settings worth reusing are saved as presets.
+**`sketches/workbench.py`: the workbench.** A local page for shaping sounds: pick a take from `data/golden/`, record one in the browser or load a WAV (both saved to `data/takes/`, gitignored), crop it to 2 to 90 s, choose how it is read (speed, transpose, and quantise to a grid with a strength, a swing and a found or tapped tempo; `take_prep.py`), then render it through one of three worlds with that world's knobs, starting points and variation seed. It plays the raw stretch, the take as read, the render and the one before on one clock and at one loudness (switching keeps the moment, also across a speed or crop change), with a click on each hit and a sine on the pitch the world hears, drawn with the grid and where quantise moved each hit. Surprise me and Nearby search a world; renders worth keeping are copied to `out/workbench/kept/` (K), and knob settings worth reusing are saved as presets.
 
 ```bash
 uv run python sketches/workbench.py        # then open http://127.0.0.1:8790 (it serves only this machine); --out DIR writes elsewhere
