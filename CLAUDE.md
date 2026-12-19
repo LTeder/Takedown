@@ -1,6 +1,6 @@
 # Takedown
 
-Open-source (GPL-3.0-or-later) Rust tool: beatbox, hum or breathe into a mic and get designed electronic drum and texture sounds in the SOPHIE / Death Grips / JPEGMAFIA / Aphex Twin palette, plus MPE MIDI describing the same performance. Built by Logan (founder, plays piano, uses Reaper on Windows and macOS) with Claude.
+Open-source (GPL-3.0-or-later) tool: beatbox, hum or breathe into a mic and get designed electronic drum and texture sounds in the SOPHIE / Death Grips / JPEGMAFIA / Aphex Twin palette, plus MPE MIDI of the reading. The take is a seed and a conductor, not a score. For now the product is the workbench, a local page over Python sound worlds; the Rust pipeline is a frozen library and Rust work is paused (`docs/PLAN.md`). Built by Logan (founder, plays piano, uses Reaper on Windows and macOS) with Claude.
 
 ## Read first
 
@@ -13,14 +13,15 @@ Open-source (GPL-3.0-or-later) Rust tool: beatbox, hum or breathe into a mic and
 
 ## Hard rules
 
-- The renderer never sees notes. Backends take a `ControlTrack` only; the lens compiles everything.
-- One object, two outputs: audio and MPE `.mid` describe the same performance and round-trip.
-- Rendering is block-size invariant. Backends implement the hooks in `render::contract` (`prepare`, `reset`, `cell`, `trigger`, `run`) and only the contract's driver calls them; smoothing is a function of absolute sample index.
+- In the Rust pipeline, the renderer never sees notes. Backends take a `ControlTrack` only; the lens compiles everything.
+- In the Rust pipeline, one object, two outputs: audio and MPE `.mid` describe the same performance and round-trip.
+- A sound world reads the immutable take and is reproducible from the take's hash, its reading and world settings, its seed and the code that made it. Its `.mid` is an export of the reading, with no round-trip promise.
+- Shipped rendering is block-size invariant. Backends implement the hooks in `render::contract` (`prepare`, `reset`, `cell`, `trigger`, `run`) and only the contract's driver calls them; smoothing is a function of absolute sample index.
 - Evidence is parameter-free observation; anything a slider changes is lens work.
 - Seeds are a tree; noise is counter-based. Edits are time-anchored, never index-anchored.
 - Nothing allocates on the audio thread.
 - Mangle (drive, fold, crush, filter scream, pitch envelope, transient shaping, ring-mod) is synthesis and lives per voice. Reverb, delay, compression, OTT and EQ belong to the DAW. No global effects bus.
-- Licence register in `LICENSES.md` from commit one. No code copied from Surge XT (reference only). Prefer models trained on clean, redistributable data and record provenance; pretrained checkpoints are allowed when the founder judges them fine.
+- Licence register in `LICENSES.md` from commit one. No code copied from Surge XT (reference only). The licence and block-size rules bind what ships; a sketch tool may run a program or weights that could not ship, recorded in the register, with nothing of theirs copied into the repo. Prefer models trained on clean, redistributable data and record provenance; pretrained checkpoints are allowed when the founder judges them fine.
 - No sample library, no cloud, no telemetry, no looper/layers/piano roll in the app, never AAX.
 
 ## Conventions
@@ -35,7 +36,8 @@ Open-source (GPL-3.0-or-later) Rust tool: beatbox, hum or breathe into a mic and
 - The Rust toolchain is pinned in `rust-toolchain.toml` to the latest stable release, and local builds and CI both use the pin. Bump it soon after each stable release, fixing any new clippy lints in the same commit; the founder prefers staying current over staying put.
 - All JSON writes go through `core::project::json`, which writes every `f32` so it reads back exactly. Versioned files are read through `core::migrate::load`, which checks the version and refuses repeated keys. Never decode typed values from a `serde_json::Value`: it reads `f32` through `f64` and keeps only the last of repeated keys.
 - Evaluation output (CSVs, scoreboards, plots, renders) goes to `research/out/`, which is gitignored.
-- The pipeline (a take in, designed audio and an MPE `.mid` out, in Rust) exists and is frozen. Sound is tried as sound worlds, synthesis models that read the whole take offline (`research/sketches/world_*.py`, `docs/DECISIONS.md`), before any port. `core` and the render contract are frozen until a real voice, lens or app needs a change. Each milestone still ends in something the founder can open: renders of his takes, or numbers he can check against a sketch.
+- The pipeline (a take in, designed audio and an MPE `.mid` out, in Rust) exists and is a frozen library; Rust work (ports, the app, the plugin) is paused. Sound is made as sound worlds, synthesis models that read the whole take offline (`research/sketches/world_*.py`), and shaped by the founder in the workbench (`research/sketches/workbench.py`). No new knobs on a world. `core` and the render contract are frozen until a real voice, lens or app needs a change.
+- Sketches are verified to a budget: not broken and audibly different. Byte parity, mutation and soak testing are for sound the founder has kept and for code that ships. Each milestone still ends in something the founder can open: renders of his takes, or numbers he can check against a sketch.
 - Claude cannot hear, so it checks sound by measurement and says "measured, not heard". A correctness check (a port, a parity) is settled by measurement and reported, never sent to the founder as a listening test. A listening test states its question and what each answer would change.
 
 ## Notes and commits

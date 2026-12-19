@@ -4,20 +4,32 @@ This file holds the decisions in force that the code alone does not explain, gro
 
 ## Product and scope
 
-### Percussive and noisy first; tonal is expression, not transcription (2026-10-20)
-Voice-to-clean-notes is not a goal; the founder plays piano. The target palette is SOPHIE, Death Grips, JPEGMAFIA and Aphex Twin.
+### An outside review set the direction (2026-12-19)
+The founder asked the thread the project was planned in to evaluate it from outside, and pasted its review back as direction. Its calls, each now in the plan or an entry below: the sound direction is right, so stop building product; the take is a seed and a conductor, not a score; the workbench is the product for now and the Rust pipeline a frozen library; pause all Rust (ports, the app, the plugin, the take as a piece); drop struck objects; no new knobs; a world reads the immutable take and is reproducible, and its MIDI is an export of the reading with no round-trip promise; sketches are verified to "not broken, audibly different"; never model taste; back up the takes and record five short takes on a second mic before tuning a threshold again; the licence and block-size rules bind shipped code, not sketch tools. Its next steps, in order, are section 5 of `docs/PLAN.md`.
 
-### Standalone and CLI first, plugin later (2026-10-20)
-The first release is the standalone plus the CLI; the plugin follows. The nudge-and-reroll loop needs a live window. No looper, layers or piano roll. No Reaper companion before the plugin milestone (a Lua action that returns renders comes with the plugin; an `.rpp` writer would need its own entry). Reaper is the only test host until the plugin.
+Claude's refinements, where the review's sentence was short of what the work needs:
+- Reproducible from the take's hash, settings and seed, and the code that made the render: the sketches change, and the workbench's cache already keys on the code.
+- A knob is removed only when it is flat at his keeper and at every starting point of its world: a knob flat around one sound can carry another.
+- The blind sheet's random half is drawn from the same filtered pool as its spread half, so the sheet asks one question (does picking for spread help?), not two.
+- Everything committed stays GPL-3.0-or-later compatible, and nothing is copied from Surge XT: a sketch tool may run a program or weights that could not ship, but none of their code enters the repo.
 
-### The pipeline came first, and is frozen (2026-12-12)
+### The take is a seed and a conductor, not a score (2026-12-19)
+Voice-to-clean-notes is not a goal; the founder plays piano. A world plays the take: its hits, loudness, brightness and pitch conduct it, and nothing tries to reproduce or transcribe it. Percussive and noisy sounds were the first brief; the worlds read hum-led material best, and novelty beat drum-kit fit. The target palette is SOPHIE, Death Grips, JPEGMAFIA and Aphex Twin.
+
+### The workbench is the product for now; Rust is paused (2026-12-19)
+The workbench (`research/sketches/workbench.py`) is what the founder uses: take, reading, world, search, keep, export to Reaper. Ports of worlds, the take as a piece in Rust, the window app and the plugin wait until he keeps sounds he uses in tracks, from worlds that have stopped changing; the first port is then of the world he keeps most (`docs/PLAN.md`, section 5). When Rust resumes, the standalone comes before the plugin, as first planned. No looper, layers or piano roll. No Reaper companion before the plugin (a Lua action that returns renders comes with it; an `.rpp` writer would need its own entry); exporting renders to a folder Reaper's Media Explorer shows is not a companion. Reaper is the only test host.
+
+### The pipeline is a frozen library (2026-12-19)
 The Rust path from a take to WAV and `.mid` (milestones 1 to 4 in `docs/PLAN.md`) exists and is tested: evidence, lens, Formula, MIDI and `takedown render`. It is kept as it is and not extended. Evidence and `takedown analyze` stay in use: they are the control source the sound worlds read.
 
+### Struck objects are dropped (2026-12-19)
+Struck objects (`world_plate.py`) lost on the blind page (0 of 8 would use, 4 no) and drew 8 of his 99 workbench renders. The review dropped it, and fewer worlds is a smaller space to search. It leaves the workbench and the repository; git has it. Section worlds keep their own modal engine for plates and bars.
+
 ### Sound comes from synthesis models the take plays, offline (2026-12-13)
-The founder heard the slider page (the Formula loop in three grooves, with swing, decay, grit and crush) and called it "slop nothingness": half-time and double-time "don't seem to reflect those terms", the sliders "do less than they would suggest", and none of it is musical, "utilitarian kind of basic effects". He asked to step back to the original plan, synthesis and modelling rather than loops, quantisation and note detection: an experimental tool that may spend a lot of compute for high fidelity, with "a dimensional increase in the variety of sounds that are being produced from this one sample". Hosting installed synths was raised (pedalboard loads his AAS instruments offline) and set aside by him for now. Until the plan is rewritten around the world he picks:
+The founder heard the slider page (the Formula loop in three grooves, with swing, decay, grit and crush) and called it "slop nothingness": half-time and double-time "don't seem to reflect those terms", the sliders "do less than they would suggest", and none of it is musical, "utilitarian kind of basic effects". He asked to step back to the original plan, synthesis and modelling rather than loops, quantisation and note detection: an experimental tool that may spend a lot of compute for high fidelity, with "a dimensional increase in the variety of sounds that are being produced from this one sample". Hosting installed synths was raised (pedalboard loads his AAS instruments offline) and set aside by him for now. So:
 - Sound is made by sound worlds: synthesis models (resonator banks of hundreds to thousands of modes, waveguide strings, feedback networks, section-by-section routing) that read the whole take (its audio, evidence and onsets) offline, as slowly as they need, with no grid, loop or notes unless a world chooses one. Each is a sketch, `research/sketches/world_*.py`; all render the same four stretches of the takes (`worlds_material.py`), so one page can compare them.
 - A world may read the take's audio: the take is the user's own performance, not a sample library. Before a render goes on a page, it is checked not to be the take with an effect on it (mean magnitude-squared coherence with the take's stretch over 100 Hz to 4 kHz under about 0.1).
-- Porting a world to Rust will need CLAUDE.md's "backends take a `ControlTrack` only" and "one object, two outputs" rewritten for an offline voice that reads the take, with MIDI as an export of what the world can express rather than a limit on what it hears. That rewrite is the founder's call and comes with the first port.
+- A world reads the take's audio, so CLAUDE.md's "backends take a `ControlTrack` only" and "one object, two outputs" now bind the pipeline only; a world follows "A world reads the immutable take" (Architecture), decided with the outside review.
 - The earlier call that after the pipeline the gains are in the shape of the piece is withdrawn: his verdict puts the gain in the sound itself. Section routing survives as one world.
 
 ### The founder shapes sounds in a workbench (2026-12-13)
@@ -35,6 +47,9 @@ After the sound-worlds page he asked to make presets himself rather than grade C
 ### Rust, GPL-3.0-or-later (2026-10-20)
 Chosen over JUCE/C++ and over permissive licensing. Surge XT is a reference oracle only, because it is GPL-3.0-only and would pin the project; no code is copied from it.
 
+### Licence and block-size rules bind what ships (2026-12-19)
+Block-size invariance binds the render contract and shipped voices; a sketch renders offline in one pass. The licence rules bind what ships and everything committed: a sketch tool may run a program or weights that could not ship (a GPL-3.0-only server, non-commercial weights for comparison, installed instruments through pedalboard), recorded in `LICENSES.md`, as long as none of their code is copied into the repo.
+
 ### Training-data policy is pragmatic (2026-10-20)
 Prefer clean, redistributable sets and record provenance; pretrained checkpoints are allowed when the founder judges them fine. `LICENSES.md` holds the register, including the research Python dependencies (research-only, never linked).
 
@@ -43,8 +58,11 @@ Prefer clean, redistributable sets and record provenance; pretrained checkpoints
 
 ## Architecture
 
-### The renderer never sees notes (2026-10-20)
-Backends take a `ControlTrack` only. MIDI is a serialisation of the same object and must round-trip: audio and `.mid` describe one performance.
+### In the pipeline, the renderer never sees notes (2026-10-20)
+Backends take a `ControlTrack` only. MIDI is a serialisation of the same object and must round-trip: audio and `.mid` describe one performance. This binds the Rust pipeline and any backend behind the render contract, not a sound world.
+
+### A world reads the immutable take; its MIDI is an export of the reading (2026-12-19)
+A sound world reads the take as read (the immutable take cut, sped, transposed and quantised by the reading settings) as audio and evidence, as slowly as it needs. A render is reproducible from the take's content hash, the reading and world settings, the seed and the code that made it; the workbench keys its cache on exactly these. MIDI is an export of the reading, the hits and pitch the world was conducted by, written beside an exported render. There is no round-trip promise: a world hears more than MIDI carries, and the `.mid` does not re-render the world.
 
 ### Mangle is synthesis; polish is the DAW's (2026-10-20)
 Per-voice drive, fold, crush, filter scream, pitch envelope, transient shaping and ring-mod live in the engine. Reverb, delay, compression, OTT and EQ stay in the DAW. No global effects bus; no limiting on a summed mix.
@@ -242,8 +260,15 @@ Correctness checks (a port, a parity) are measured and reported, not listened to
 - Pages open from `file://` and preload their audio. If one must be served, the server must answer range requests; `python -m http.server` answers a `Range` request with 200 and the whole file, which breaks seeking.
 - Letter-to-render mappings that were reconstructed, not recorded, are logged as inferred.
 
-### A knob must earn its place (2026-12-13)
+### A knob must earn its place; no new knobs (2026-12-19)
+No new knobs while the workbench is the product: the worlds' spaces are already too wide to search. A knob is re-tapered, given a smaller Nearby step where his keeper's good band is narrow, or removed when it is flat at his keeper and at every starting point of its world.
 The slider page put swing, decay, grit and crush on the Formula loop, re-rendered live. The founder found the sliders did less than they suggested and sounded like basic effects: sliders over a voice that shows little of the take only show how little there is. Knobs came back with the workbench, on worlds he chose, and each is measured before it ships: its two ends must differ by at least about 1.5 dB in long-term spectrum or in loudness envelope on the hum or the beatbox stretch, or it is re-ranged or dropped (a knob that answers the voice, such as struck objects' Sing along, may rest on a beatbox). The page (`listen.py`, `sliders.html`) and the drums crate's `arrange` example that fed it are removed; git has them, including the way it rendered on request in about 40 ms and swapped renders in place at equal loudness.
+
+### Sketches are verified to a budget (2026-12-19)
+A sketch is checked for two things: it is not broken (it makes sound, does not clip hard, has no DC, is not the take with an effect on it) and it is audibly different where it claims to be (a knob's ends, a new world against the old). Byte parity, adversarial review, mutation and soak testing are spent on sound the founder has kept and on code that ships. The workbench's world CLIs were re-rendered byte for byte (117 files) while he had kept one sound; that effort now goes to search.
+
+### Search never models taste (2026-12-19)
+Nothing learns or ranks by what he keeps. His keeps (kept renders and saved presets) are anchors, not scores: Nearby steps around a keep rather than wandering from the last render, a render that measures as a near-duplicate of one he has heard is skipped, and a third of each sheet is drawn far from every keep, so the search keeps finding what he has not heard. "Taste compass" in the plan's Not doing list is the same rule.
 
 ### Renders are compared by a sameness measure, not a quality measure (2026-12-12)
 `diversity.py` scores timbre as a single Gaussian over MFCCs with symmetrised KL divergence (Mandel and Ellis 2005) and motion as fluctuation patterns (Pampalk 2006), each scaled so the median pair of the pool is 1.0. It picks the subset most unlike each other and checks new work against what came before. It recognises each palette's two variants as nearest neighbours, so it sees palette identity. It says nothing about whether anything is good.
@@ -263,7 +288,7 @@ Detail and verbatim notes are in `docs/LISTENING.md`. The standing rules: reinte
 Scoreboards, CSVs, renders and pages go to the gitignored `research/out/`. The Python harness is not in CI: the datasets are 280 MB and no scoreboard baseline is committed. The founder's takes live in the gitignored `research/data/golden/` (next entry).
 
 ### The founder's takes (2026-12-12)
-`research/data/golden/takedown0.wav` (179 s, 24-bit, 48 kHz) is the first take, sample for sample the file the sketches read (`01-261109_1228.wav` in his Reaper project). `research/out/sketches/01-261109_1228/original.wav` is the listening copy `render.py` writes (normalised to -16 LUFS, soft-clipped above 0.7), not an input. `takedown1.wav` (232 s, 24-bit, 48 kHz, added 2026-12-12, uncorrelated with the first) is taken to be the second take of `docs/RECORDING-PROTOCOL.md`; nothing has been tuned on it.
+`research/data/golden/takedown0.wav` (179 s, 24-bit, 48 kHz) is the first take, sample for sample the file the sketches read (`01-261109_1228.wav` in his Reaper project). `research/out/sketches/01-261109_1228/original.wav` is the listening copy `render.py` writes (normalised to -16 LUFS, soft-clipped above 0.7), not an input. `takedown1.wav` (232 s, 24-bit, 48 kHz, added 2026-12-12, uncorrelated with the first) is taken to be the second take of `docs/RECORDING-PROTOCOL.md`; the beat-region cut was tuned with it in view. Both exist only on his machine until he copies them off it. No threshold (onsets, roles, sections, tempo) is tuned again until five short takes on a second mic exist (`docs/RECORDING-PROTOCOL.md`).
 
 ### Role classification and MIDI-out checks (2026-11-09)
 The hand-written SMF type 1 from `precheck.py` is at 120 BPM and 960 PPQ (Reaper's default), so no MIDI dependency is needed. Checked with mido: note times within 0.2 ms of the hits, and pitch rebuilt from the MPE bends within 1 cent of the decoded f0. This is a throwaway check, not a contract for the midi crate. The role numbers it produced are under "Hit roles".

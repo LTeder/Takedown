@@ -92,8 +92,16 @@ The evidence the worlds read:
 
 ## Local data at risk
 
-The founder's first take (`research/data/golden/takedown0.wav`, 179 s, 24-bit, 48 kHz: the file the sketches read, also in his Reaper project as `01-261109_1228.wav`), the second take (`takedown1.wav`, 232 s), and the loop (`01-261109_1228-loop/loop.pkl`) with the exports made from it (`rust-formula/formula-*.json`), which the Rust voice reads, exist only in gitignored folders on the founder's machine. Every threshold and verdict is about the first take. The committed fixtures are synthetic. Copy the takes somewhere off this machine, or commit a small export of the loop, before changing the machine.
+The founder's first take (`research/data/golden/takedown0.wav`, 179 s, 24-bit, 48 kHz: the file the sketches read, also in his Reaper project as `01-261109_1228.wav`), the second take (`takedown1.wav`, 232 s), and the loop (`01-261109_1228-loop/loop.pkl`) with the exports made from it (`rust-formula/formula-*.json`), which the Rust voice reads, exist only in gitignored folders on the founder's machine. Every threshold and verdict is about the first take. The committed fixtures are synthetic. Copy the takes somewhere off this machine (an external drive, or wherever he keeps his Reaper projects) before anything else: they are the founder's step 8, and every verdict so far depends on them.
 
 ## Next
 
-The founder shapes sounds in the workbench (`cd research && uv run python sketches/workbench.py`, then http://127.0.0.1:8790): his own takes, his own presets, the renders he keeps. His first session spent 54 of 99 renders in the feedback web and kept one sound there (`docs/LISTENING.md`). Claude reads `out/workbench/session.jsonl`, `kept/` and his presets afterwards (`docs/LISTENING.md`, sections 4 and 5): the world he saves presets in is deepened first, knobs he pushes to an end get a wider range, knobs he never moves are fixed or dropped, and what his notes ask for that no knob gives becomes the next world or knob. Porting a world to Rust waits on that, and needs the hard-rule rewrite in `docs/DECISIONS.md`.
+The workbench is the product for now and Rust is paused (`docs/PLAN.md`, section 5, in that order):
+1. The founder takes his keeps into a Reaper session with his usual chain. No code.
+2. Record again at fixed settings: record 5 s, render, play, repeat.
+3. An overnight batch over his takes with random reading and world settings, measurable failures filtered, and a blind sheet of 24 renders picked for spread against 24 picked at random.
+4. His first session's 99 renders measured for failures; his keeper's knobs scanned one at a time.
+5. A click and a tuned sub on the lens's kicks; the reading's `.mid` beside every export.
+6. A project tempo and key, bar-length renders with clean tails, exports Reaper's Media Explorer can show.
+7. Nearby anchored on a keep, near-duplicates skipped, a third of each sheet far from every keep.
+8. The takes backed up off this machine, and five short takes on a second mic before any threshold is tuned again.

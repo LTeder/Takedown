@@ -81,6 +81,7 @@ Reading: he could not tell Rust from Python (expected: they are bit-exact), and 
 
 ## 6. Open questions only the founder can answer
 
+- Do your keeps survive your usual chain (OTT, limiter, reverb) in a Reaper session and sit in a track? If not, what fails first: level, low end, tails or timing? (The plan's first step; no code.)
 - In a crossed section (two grooves layered), can you nod to it? Is it a different groove or the same beat scrambled?
 - Which seam treatment between sections makes the next one feel earned, and which sounds like a DJ drop? Is a dropped-in rise ever welcome?
 - Does a pad tuned to the room sound like a place, or out of tune against your piano?

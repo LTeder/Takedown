@@ -2,7 +2,15 @@
 
 How to record takes that test Takedown. 48 kHz, 24-bit, mono. Store raw files under `research/data/golden/` (gitignored).
 
-## The second take (next)
+## Five short takes on a second mic (next)
+
+No threshold (onsets, roles, sections, tempo) is tuned again until these exist: everything so far was read off the laptop mic in one room.
+
+- Five takes of 30 to 60 s each, on a mic other than the laptop's (a USB or interface mic), in the usual room. Start each with two seconds of room tone.
+- One each: a steady beatbox groove; hummed phrases; beatbox and hum mixed; abstract mouth sounds (clicks, pops, throat); breath and noise.
+- Save them as `research/data/golden/second-mic-1.wav` to `second-mic-5.wav` (48 kHz, 24-bit, mono), or record them with the workbench's Record button, which saves to `research/data/takes/`; the workbench lists both folders.
+
+## The second take (recorded)
 
 Every threshold in the sketches and the Rust lens was read off one 179 s take. A second take tests them before anything else is tuned.
 

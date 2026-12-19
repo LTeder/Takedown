@@ -1,16 +1,20 @@
 # Takedown: plan
 
-Last revised 2026-12-13.
+Last revised 2026-12-19, after an outside review of the project (`docs/DECISIONS.md`, "An outside review set the direction").
 
 The authoritative plan. Where another doc conflicts with it, this wins, except a `docs/DECISIONS.md` entry dated after the plan's last edit. Current state is in `docs/STATUS.md`; what the founder's ears have taught is in `docs/LISTENING.md`.
 
 ## 1. What Takedown is
 
-An open-source Rust tool. You bark an embarrassing beatbox fill, hum a squeal, breathe a whoosh, and it renders something that belongs on a JPEGMAFIA, Death Grips, SOPHIE or Aphex Twin record. Percussive and noisy sounds come first. Tonal input is an expression source, not something to transcribe: the founder plays piano and does not need voice-to-notes. It also writes the same performance as MPE MIDI, so a hit can trigger Serum or a drum rack instead.
+An open-source tool. You bark an embarrassing beatbox fill, hum a squeal, breathe a whoosh, and it renders something that belongs on a JPEGMAFIA, Death Grips, SOPHIE or Aphex Twin record.
 
-**The interface thesis.** The translation from voice to machine sound is subjective. The product is the minimal interface that gives the widest range of expression: a few sliders, dice per aspect with locks, a palette selector, play, export. You nudge and reroll until it sounds right. Recording, comping, arranging, mixing, reverb and OTT are the DAW's job.
+**The take is a seed and a conductor, not a score.** A sound world reads the whole take offline and plays it. The take's hits, loudness, brightness and pitch conduct the world, and the take seeds what the world becomes. Nothing tries to transcribe or reproduce it: the founder plays piano and does not need voice-to-notes, and his verdicts put fidelity last ("a loop or palette based on the input but not strictly attempting to match it"). Percussive and noisy sounds were the first brief; the worlds read hum-led material best, and novelty has beaten drum-kit fit.
 
-**What makes it different.** Takedown listens to the whole take offline, decides what each sound is (hit, pitched, noise), and renders a designed sound. The body is synthesised, the character comes from a per-voice mangle stage, and the voice's own transient, loudness, brightness and breath shape every hit. The voice is never heard as a voice unless asked for as raw material.
+**The workbench is the product for now.** It is a local page where the founder records or loads a take, reads it (crop, speed, transpose, quantise), renders it through a world, searches for sounds, keeps the few he likes and takes them into Reaper (`research/sketches/workbench.py`). The Rust pipeline (evidence, lens, Formula, MIDI, `takedown render`) is a frozen library: kept, tested and used where it helps (its analyser feeds every world), not extended. Rust work is paused (section 5). MIDI is an export of the reading: the hits and pitch the world was conducted by, so a hit can still trigger Serum or a drum rack.
+
+**The interface thesis.** The translation from voice to machine sound is subjective, and good sounds sit in narrow bands ("things just kind of click in really narrow bands"). The tool's job is to make finding them fast without deciding for him: random draws of a whole world, steps around a sound he kept, sheets of renders picked for spread, one key to keep. Recording, comping, arranging, mixing, reverb and OTT are the DAW's job.
+
+**What makes it different.** Takedown listens to the whole take offline and renders designed sound from it: synthesis models (resonator banks, waveguide strings, feedback networks, a different engine per section) that the take plays. The voice's own hits, loudness, brightness and pitch drive the world. The voice is never heard as a voice unless asked for as raw material.
 
 **Nearest tools** (surveyed October 2026, not re-checked):
 - Vochlea Dubler 2 (voice to MIDI) and DubBox (beatbox to sampled drums, loop, stems): detection and sample triggering, at $69 to $99.
@@ -22,16 +26,16 @@ An open-source Rust tool. You bark an embarrassing beatbox fill, hum a squeal, b
 
 | Topic | Decision | Why |
 |---|---|---|
-| Language, shell | Rust. Pipeline CLI first, then an eframe window, then a nice-plug VST3 + CLAP plugin | Founder preference; stack checked October 2026 |
-| Licence | GPL-3.0-or-later everywhere. Surge XT is a reference, never copied | Founder wants libre |
-| Priority | Percussive and noisy first, tonal as expression. No note-transcription goal | Founder plays piano; the target is drum and texture design |
+| Language, shell | Python sketches and the workbench now. Rust for what ships: the pipeline CLI exists; an eframe window, then a nice-plug VST3 + CLAP plugin, are paused (section 5) | Founder preference; stack checked October 2026; the outside review paused Rust |
+| Licence | GPL-3.0-or-later for everything committed. Surge XT is a reference, never copied. The licence rules bind what ships; a sketch tool may run a program or weights that could not ship, recorded in `LICENSES.md`, with nothing of theirs copied into the repo | Founder wants libre |
+| Priority | Sound he would put in a track. Percussive and noisy was the first brief; hum-led material carries the worlds best, and novelty beat drum-kit fit. No note-transcription goal | Founder plays piano; his verdicts (`docs/LISTENING.md`) |
 | Aesthetic | Hyperpop, industrial, glitch, braindance (SOPHIE, Death Grips, JPEGMAFIA, Aphex Twin); wants trap and more tuning and polish too. Musicality and rhythm over literal fidelity. Eager in the sound path, conservative in evaluation | Detail and verdicts: `docs/LISTENING.md` |
 | Effects boundary | Mangle is synthesis, polish is the DAW's. In the engine: drive, wavefold, hard clip, bitcrush, filter screams, pitch envelopes, transient shaping, ring-mod. In the DAW: reverb, delay, compression, OTT, EQ, limiting | The target sounds are made by distortion and modulation |
-| Canonical object | `ControlTrack` (200 Hz curves, triggers, gate spans), compiled by a lens from parameter-free `Evidence`. The renderer never sees notes. MPE `.mid` is its serialisation; audio is a backend rendering it | Audio and MIDI must never disagree |
+| Canonical object | In the pipeline: `ControlTrack` (200 Hz curves, triggers, gate spans), compiled by a lens from parameter-free `Evidence`; the renderer never sees notes; MPE `.mid` is its serialisation and round-trips. For a sound world: the immutable take, its reading and world settings and a seed; the world is reproducible from them and the code that made it, and its `.mid` is an export of the reading, with no round-trip promise | In the pipeline, audio and MIDI must never disagree; a world hears more than MIDI can carry |
 | Voice as material | The take itself, sliced at onsets and mangled, may sit under synthesised bodies. Not a sample library | "Your bark is the raw material" is not a sampler |
 | Sound engine | Assemble: own voices behind the render contract, Mutable Instruments DSP (MIT) where it earns its place, an own conditioning layer and mangle chain | The control and mangle layers are the product |
-| Palettes | Claude authors voices and palettes; the founder judges by ear. A palette is a sound world plus a way of using the performance | See `docs/LISTENING.md` |
-| Randomness | Seed tree, per-aspect dice, per-slider locks, draws inside a palette. A reroll must change the arrangement, not only the dials | A die that barely moves is dead |
+| Palettes | Claude authors the worlds and their knobs; the founder shapes presets and keeps renders in the workbench. No new knobs: the space is already too wide to search | See `docs/LISTENING.md` |
+| Randomness | Seed tree, per-aspect dice, draws inside a world. Search never models his taste: keeps anchor Nearby, near-duplicates are skipped, a third of each sheet is far from every keep | A die that barely moves is dead; a search that learns his taste only gives back what he already likes |
 | Pitch | DSP only (pYIN/Viterbi). Retrain SwiftF0 or PESTO on clean data only if DSP fails on hum or noise | No shippable off-the-shelf f0 checkpoint |
 | Neural rendering | None for now. Later: sound matching onto the project's own engine (CMA-ES first, learned second) | Sound matching trains on voice alone, which is clean data |
 | Drum roles | In the lens: kick by low-band punch, snare and hat by brightness, beats 2 and 4 in a loop. A per-user kNN head only if the lens fails | Measured in `docs/DECISIONS.md` (Hit roles) |
@@ -54,9 +58,15 @@ An open-source Rust tool. You bark an embarrassing beatbox fill, hum a squeal, b
 9. Reproducible per (evidence hash, backend id and version, platform class). Golden audio gets a tolerance across macOS and Windows.
 10. Nothing allocates on the audio thread.
 11. Mangle is per voice and ordered (drive, fold, crush, filter, clip). There is no global effects bus.
-12. Licence register from the first commit. No Surge code, no non-commercial weights or training data.
+12. Licence register from the first commit. No Surge code, no non-commercial weights or training data in what ships.
+13. A sound world reads the immutable take and is reproducible from the take's hash, its reading and world settings, its seed and the code that made it. Its `.mid` is an export of the reading, with no round-trip promise.
+14. Sketches are verified to a budget: not broken and audibly different. Byte parity, mutation and soak testing are for sound the founder has kept and for code that ships.
+
+Principles 1 to 11 bind the Rust pipeline and anything that ships; block-size invariance and the licence rules do not bind a sketch tool, which renders offline in one pass and may run a program that could not ship.
 
 ## 4. Architecture
+
+What is built in Rust is the pipeline, now a frozen library: the workbench calls its analyser (`takedown analyze`) and nothing else. The rest of this section is the shape a Rust product will take when Rust work resumes. The workbench itself is described in `research/README.md` and `docs/STATUS.md`.
 
 ### Objects and pipeline
 
@@ -120,17 +130,24 @@ Toolchain pinned to the latest stable and bumped soon after each release. Depend
 
 ## 5. Milestones
 
-Two people. Claude writes the code and authors the sounds; the founder records, listens, decides. Claude cannot hear, so each milestone ends in files the founder can open, and Claude checks sound by measurement and says so. `core` and the render contract stay frozen until a real voice, lens or app needs a change. Milestones 1 to 4 are "the pipeline": take in, WAV and `.mid` out, Rust only.
+Two people. Claude writes the code and authors the sounds; the founder records, listens, decides. Claude cannot hear, so each step ends in something the founder can open, and Claude checks sound by measurement and says so.
 
-**1. Take to loop in Rust.** A Rust lens ports what the Python sketches do to get from a take to a loop: onset events, hit roles (kick by low-band punch, snare by what lands on beats 2 and 4, hat by brightness), tempo and beat, the 16th grid and swing, the pattern and the fill (`render.py`, `loop.py`). Checked against the Python's output on a synthetic take, and on the founder's take locally. Roughly 600 to 800 lines. Risk: every threshold was read off one take; a second take recorded by the founder (`docs/RECORDING-PROTOCOL.md`) is the real test. Match Python's behaviour, not its bits: bit-matching would lock in thresholds tuned on one take.
+**Done: the pipeline (milestones 1 to 4).** A take in, a loop as WAV and MPE `.mid` out, in Rust: evidence, a lens (hits, roles, tempo, loop, hum, key, bass), the Formula voice and the MIDI writer, behind `takedown render take.wav`. Its tests and its parity with the sketches are in `docs/STATUS.md`. It is frozen: kept and tested, not extended. Its listening question (on a second take, is the result usable?) was answered no, "slop nothingness", which turned the work to sound worlds.
 
-**2. Hum to bass in Rust.** Hum notes, key fit, snapping, bass plucks on kicks and note changes (`loop.py`). About 200 lines. Checked against the Python's notes on the founder's take. `evidence::decode` already gives f0; the key fit is new.
+**Done: sound worlds and the workbench (milestone 5).** Synthesis models that read the whole take offline: strings (waveguides with sympathetic strings and buzzing obstacles), a feedback web (coupled loops tuned to the hum) and section worlds (a different engine per section of the take). Struck objects lost on the blind page and are dropped; each hit refitted as a modal object did not pass review. The workbench records or loads a take, reads it and renders it through a world with its knobs, starting points and a seed, with Surprise me, Nearby, keeping and presets. His first session found one keeper in 94 renders.
 
-**3. One command: `takedown render take.wav`.** WAV in, evidence, lens, Formula, WAV out, no Python. The Python export stays only to regenerate the parity fixture. An end-to-end test on a synthetic beatbox WAV (hit count, tempo within tolerance, non-silent output) and a CI smoke step. The parity-only flags (`--cycles`, `--last-cycle`, `--no-dc-block`) leave the user-facing command. About 250 lines with milestone 2's assembly.
+**Now: the workbench as the product.** In this order, the outside review's, with the refinements in `docs/DECISIONS.md`. Each step ends in something he can open.
 
-**4. MPE `.mid` beside the WAV.** `crates/midi` writes and parses MIDI from the `ControlTrack`: hits on GM drum keys with velocity and CC74 brightness; bass plucks as MPE notes (pitch bend, pressure, timbre). Standard MIDI file writer, parser, and a write-parse-compare property test, as the hard rule requires. About 350 to 450 lines. With this the pipeline is complete. The first listening question it earns: on a second take, is the result usable? (Asked on a slider page over the Formula loop. The answer was no, "slop nothingness": see milestone 5.)
+1. **His keeps in a track.** The founder takes his kept renders into a Reaper session with his usual chain (OTT, limiter, reverb). No code. Question: do they survive the chain and sit in a track? If not, what fails (level, low end, tails, timing) sets the next sound work.
+2. **Record again.** At fixed reading and world settings: record 5 s, render, play, repeat. It tests the open risk that hearing the result changes the performance.
+3. **An overnight batch and a blind sheet.** Thousands of renders of his takes with random reading and world settings; measurable failures filtered out (silence, clipping, DC, the take with an effect on it); 24 picked for spread and 24 at random from the same filtered pool, shuffled onto one blind sheet in the workbench. His keeps by group answer: does picking for spread find more keepers than random draws? If it does, sheets are picked for spread; if not, random draws are enough.
+4. **What his first session cost, and his keeper's neighbourhood.** The 99 logged renders measured for failures: how much of his search went on broken sound. His keeper's knobs moved one at a time across their range: a knob whose good band is narrow gets a smaller step in Nearby, and a knob that is flat at the keeper and at every starting point is removed.
+5. **Punch and MIDI.** A click and a sub tuned to the key on the lens's kicks, as a layer under any world (his "more trap ... more tuning and polish"); the reading's `.mid` beside every export.
+6. **Tracks.** A project tempo and key; renders a whole number of bars long, starting on a downbeat, with the tail rung out; exports to a folder Reaper's Media Explorer shows, named with tempo and key.
+7. **Search without modelling taste.** Nearby anchored on a keep; near-duplicates of what he has heard skipped; a third of each sheet far from every keep.
+8. **Takes.** Both takes backed up off this machine (his step). Five new short takes on a second mic (`docs/RECORDING-PROTOCOL.md`) before any threshold is tuned again.
 
-**5. Sound worlds the take plays.** Synthesis models that read the whole take offline (its audio, evidence and onsets) and turn it into many distinct sounds, with no grid, loop or notes unless a world chooses one. This is the founder's direction after the Formula loop lost: "a dimensional increase in the variety of sounds that are being produced from this one sample", synthesis and modelling, compute no object. Four worlds are built as sketches (`research/sketches/world_*.py`): struck objects (banks of hundreds to thousands of modes, which take Prepared's struck strings further), strings (waveguides with sympathetic strings and buzzing obstacles), a feedback web (coupled loops tuned to the hum) and section worlds (a different engine for each section of the take, the mixed piece's idea). A fifth, each hit refitted as a modal object, did not pass review and stays a sketch. On the sound-worlds page strings won (2 of 3 would use), the feedback web and section worlds came close, and struck objects lost (`docs/LISTENING.md`). He then asked to shape sounds himself, so the worlds get their depth through the workbench (`research/sketches/workbench.py`): record or load a take, crop and read it, and move each world's knobs, saving presets and marking renders. His presets and marks steer which world is deepened and ported first, and what new worlds are tried. Then a Rust port as an offline voice that reads the take, which needs CLAUDE.md's `ControlTrack`-only and round-trip rules rewritten for it (the founder's call, `docs/DECISIONS.md`). Prepared's sheen audit and the resonator licence check carry over.
+**Paused: Rust.** Ports of worlds, the take as a piece in Rust, the window app and the plugin wait until the founder keeps sounds he uses in tracks, from worlds that have stopped changing. Then the first port is of the world he keeps most, checked against its sketch on his keeps (principle 14), and milestones 6 to 8 are re-planned around it. They stand below as written for when that happens.
 
 **6. The take as a piece in Rust.** Sections (beat, hum, whistle, noise) and per-section voice routing (the mixed piece won), the breath pad as a span voice, and the contract change batch: one reviewed change with a `RENDER_CONTRACT_VERSION` bump, gated on the written bends of Formula and the next voice (see `docs/design/core-types.md`). Likely content: hits that carry a pitch, a section or energy lane, a tail that survives the 50 ms reset. Open: whether the lens or the evidence owns sections. Passes when the pad and the next voice render with no hand-fitted per-render constants.
 
@@ -144,13 +161,13 @@ Two people. Claude writes the code and authors the sounds; the founder records, 
 - Input must be armed and monitoring on; I/O latency offsets the anchor. Test by looping a click back and comparing with Reaper's own item (within 1 ms).
 - Ableton's handling of aux inputs on VST3 instruments is unverified.
 
-Python sketches are for trying an idea before it is ported. The pipeline exists and is frozen; sound is tried as sound worlds (milestone 5), and milestones 6 to 8 are re-planned around the first world the founder picks. Every listening test states its question (`docs/LISTENING.md`).
+Python sketches are where sound is made until Rust resumes. Every listening test states its question (`docs/LISTENING.md`).
 
 ## 6. Later
 
 Picks from the feature scope that are not in a milestone:
-- A genre-legible kit (tuned 808, hat rolls, claps, tuned to the hummed key), from the founder's "more trap ... more tuning and polish".
-- Installed instruments as a world's body: pedalboard loads VST3 and AU instruments offline (his AAS synths render). Raised by the founder and set aside for now.
+- A genre-legible kit beyond the click and sub of step 5 (hat rolls, claps, a tuned 808 with glide), from the founder's "more trap ... more tuning and polish".
+- Installed instruments as a world's body: pedalboard loads VST3 and AU instruments offline (his AAS synths render). Raised by the founder and set aside for now; as a sketch tool it no longer conflicts with the licence rules, which bind what ships.
 - Chord import: a single-track `.mid` of one chord per bar sets the key and per-bar root, third and fifth; import only, no piano roll.
 - Seams between sections: butt-join, tail crossfade and a take-derived rise, compared by level step and spectral flux, then by ear.
 - A crossed section: the hum read as rhythm and the beat as melody, capped and quantised.
@@ -180,7 +197,12 @@ Picks from the feature scope that are not in a milestone:
 - Two takes in conversation, an answer take: need multi-take projects in core and drift toward layers.
 - A tagged CLI release before `takedown render take.wav` exists.
 - A room-print impulse response: noisy, and reverb is the DAW's job.
-- Taste compass (verdict-steered dice): too few verdicts, and it pulls toward what he already likes.
+- Modelling his taste: a taste compass (verdict-steered dice), a learned preference, anything that ranks renders by what he kept. Too few verdicts, and it pulls toward what he already likes. Keeps anchor Nearby and seed sheets; they never score a render.
+- New knobs on a world: the spaces are already too wide to search. Knobs are re-tapered, given smaller steps or removed.
+- Struck objects: lost on the blind page (0 of 8 would use) and drew 8 of his 99 renders; dropped from the workbench.
+- Proof work on sketches nobody kept: byte parity, mutation and soak tests. The budget for a sketch is not broken and audibly different (principle 14).
+- Tuning a threshold (onsets, roles, sections, tempo) before five new takes on a second mic exist: every threshold so far was read off one take.
+- Rust work while it is paused (section 5).
 - Imitate-to-steer: MFCC distance finds close, not musical, renders; duplicates sound matching; a patent on vocal-imitation synth search is unreviewed.
 - Partial cuts inside kept items: drag-out before an app exists, free-form hotkey stamps, pad pre-echo, pitch-wobble rhythm triggers, chord progressions in the first hum pad, the fan as a second clock.
 
@@ -195,19 +217,21 @@ Open risks, each with its cheapest test.
 | Renders sound like a mouth, not a machine | A Mouth-amount sweep on the first voice that uses the mouth as exciter (Prepared) |
 | The performance is not audible: what the hits are barely shows in Formula | Prepared against a shuffled-hit control, blind, with a stated question |
 | Hit roles confuse snare and hat (lens: 61% on AVP, 92% kick recall) | Roles on the second take; fallbacks in order: continuous (soft) role mapping with dice, a per-user kNN head, body-by-brightness |
-| Thresholds read off one take (sections, onsets, tempo, roles) | A second 5-minute take of mixed mouth sounds, then the pipeline's unattended output on it |
+| Thresholds read off one take (sections, onsets, tempo, roles) | Five short takes on a second mic (section 5, step 8), read by the workbench before any threshold is tuned |
+| The founder's takes exist only on this machine | Copy them off it (section 5, step 8) |
+| Search stays demoralising: one keeper in 94 renders | The blind sheet (section 5, step 3): keeps per sheet against his own search |
 | False onsets in quiet stretches and noise (12 picks under 20 dB above floor; 90 onsets in a 14 s noise passage) | Drop them in the lens; check rise and strength on the second take |
 | Voicing flicker, a 59 Hz room tone called voiced, whistle untracked above 1,100 Hz | The eager lens setting plus the floor primitive, then the second take |
-| Mic and room dependence of brightness and breathiness | Second take on another mic |
+| Mic and room dependence of brightness and breathiness | The five takes on a second mic |
 | Capture chain: plosives clip laptop mics and flatten the velocity peak, mic distance moves the low band that finds kicks, headphone click bleed becomes onsets, a stereo file with one live channel loses 6 dB | `takedown check`; peaks below -6 dBFS and room tone first, per `docs/RECORDING-PROTOCOL.md` |
-| Hearing the result changes the performance | Record a take while a render plays |
+| Hearing the result changes the performance | Record again (section 5, step 2): record, hear, record again at fixed settings |
 | The founder's ears are the scarce resource and adapt to what they hear | About 6 diverse renders per test, a held-back reference, a control, a saved blind shuffle |
 | Dice decouple sound from performance ("random drums on my rhythm") | Roll 20 times, count the usable ones; keep the hits' timing and loudness fixed under a reroll |
-| Mangle without the DAW's OTT and limiter sounds thin alone | Judge renders in Reaper with his usual chain |
+| Renders without the DAW's OTT and limiter sound thin alone, or fall apart under them | His keeps in a Reaper session with his usual chain (section 5, step 1) |
 | Golden audio differs between macOS and Windows | Tolerance-based comparison; render the same interpretation in CI on both |
 | The 50 ms silence reset cuts sustaining mangle (feedback, ringing filter) and sounds like an unexplained gate | The pad voice's written bend; the contract batch's tail rule |
 | Codec sheen ("low-bitrate") heard in one voice, cause unknown, and it would be ported | Remove one suspect at a time on a copy of the Python voice (int16 versus float32, oversampling, stretch, mode cut, soft clip) and compare blind |
-| A Rust port loses what the ear liked or bends the frozen contract | Sample parity where a sketch exists; a written bend list per voice |
+| A Rust port, when Rust resumes, loses what the ear liked or bends the frozen contract | Sample parity against the sketch on his keeps; a written bend list per voice |
 | Plugin UI broken in Reaper on one OS | The plugin smoke spike |
 | Ecosystem churn in egui, baseview, nice-plug | Commit pins, weekly `cargo update` canary |
 | Edits do not survive re-derivation | A one-page edit-semantics spec before `notes` exists |
@@ -227,3 +251,5 @@ Pivots:
 - Similar renders read as one. Six palettes that sounded alike counted as one idea, and dice that moved 0.12 to 0.26 were dead. Measure distance between variants before showing them.
 - A page shipped with a broken script, so a listening test was lost. Open every page and check the shuffle is saved before handing it over.
 - Analyser numbers were tuned on the data they were scored on (onset F1 on AVP). Treat them as optimistic until a held-out take scores them.
+- Proof outran sound again: sketches were re-rendered byte for byte, reviewed adversarially and soak-tested while the founder had kept one sound. Verify a sketch to "not broken, audibly different"; prove only what he keeps and what ships.
+- Good sounds sit in narrow bands, and a wide space wears out the one listener. Add search before adding knobs.
