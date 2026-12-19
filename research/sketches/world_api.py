@@ -57,6 +57,8 @@ class Knob:
     # how a slider's travel maps to the range: "lin"; "log" (lo > 0: equal travel for equal ratios, so a
     # multiplier's 1.0 sits near the middle); "cube" (most of the travel on the small values)
     taper: str = "lin"
+    # how far Nearby moves this knob, against its world's others: under 1 where a small move changes the sound a lot (scan.py)
+    nearby: float = 1.0
 
     def to_pos(self, v: float) -> float:
         """Where value `v` sits on the slider's travel, 0 to 1 (the page's toPos)."""

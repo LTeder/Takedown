@@ -155,9 +155,11 @@
     <div class="row" style="margin-top:8px">
       <button id="surprise" title="A random starting point, variation and every knob anywhere in its range; renders at once">🎲 Surprise me <kbd>S</kbd></button>
       <label class="small"><input type="checkbox" id="anyWorld"> in any world</label>
-      <button id="nearby" title="Every knob moved a little at random from where it is, to look around a sound you like; renders at once">↝ Nearby <kbd>N</kbd></button>
-      <select id="nearSize" title="How far Nearby moves"><option value="0.03">a little</option><option value="0.07" selected>some</option><option value="0.15">a lot</option></select>
-      <span class="small muted">Good sounds sit in narrow places: Surprise me to find one, Nearby to look around it, Previous to go back.</span>
+      <button id="nearby" title="Every knob moved at random from a sound you kept (or from this render, until you keep one), by about the distance you choose; renders at once">↝ Nearby <kbd>N</kbd></button>
+      <select id="nearSize" title="How far from the sound it starts from: a measured distance, where 1 is a typical pair of your renders"><option value="0.1">a little</option><option value="0.2" selected>some</option><option value="0.4">a lot</option></select>
+      <span class="small muted" id="anchorNote"></span>
+    </div>
+    <div class="row small muted" style="margin-top:4px">Good sounds sit in narrow places: Surprise me to find one, keep it (K), then Nearby looks around what you kept. A render that measures the same as one you have heard is skipped.
     </div>
     <div class="knobs" id="knobs"></div>
     <div class="row" style="margin-top:12px">
@@ -857,7 +859,8 @@ function drawKnobs() {
 $("seed").onchange = () => changed();
 $("dice").onclick = () => { $("seed").value = Math.floor(Math.random() * 99999) + 1; changed(); };
 const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
-$("surprise").onclick = () => {  // anywhere: a random starting point, variation and every knob
+$("surprise").onclick = () => surprise(0);
+function surprise(tries) {  // anywhere: a random starting point, variation and every knob
   if ($("anyWorld").checked) { const ws = S.worlds.filter(w => w.knobs); pickWorld(ws[Math.floor(Math.random() * ws.length)].id); }
   if (!world) return;
   const names = Object.keys(world.starts), name = names[Math.floor(Math.random() * names.length)];
@@ -868,14 +871,39 @@ $("surprise").onclick = () => {  // anywhere: a random starting point, variation
     knobs[k.id] = k.kind === "choice" ? k.choices[Math.floor(Math.random() * k.choices.length)] : fromPos(k, Math.random());
   }
   $("seed").value = Math.floor(Math.random() * 99999) + 1;
-  drawKnobs(); save(); doRender("surprise");
-};
-$("nearby").onclick = () => {  // a small step from here in every direction at once
+  drawKnobs(); save(); doRender("surprise", { tries });
+}
+// Nearby steps around a keep: a kept render or a saved preset in this world (the one you are on, else the one
+// it last stepped from, else the newest), never wandering from the last render. Keeps are anchors, not scores.
+function keepsIn(wid) {
+  const ks = (S.kept || []).filter(d => d.world === wid).map(d => ({ id: d.id, name: "kept " + describe(fromKept(d)).title.split(" · ").slice(1).join(" · "),
+    knobs: d.knobs, start: d.start, seed: d.seed, when: d.kept || "" }));
+  const ps = (S.presets[wid] || []).filter(p => /^[0-9a-f]{20}$/.test(p.render || "")).map(p => ({ id: p.render, name: "★ " + p.name, knobs: p.knobs, start: p.name, seed: p.seed, when: p.saved || "" }));
+  return [...ks, ...ps].sort((a, b) => (b.when || "").localeCompare(a.when || ""));
+}
+let anchor = null;
+function anchorNow() {
+  if (!world) return null;
+  const ks = keepsIn(world.id);
+  anchor = (current && ks.find(k => k.id === current.id)) || (anchor && ks.find(k => k.id === anchor.id)) || ks[0] || null;
+  $("anchorNote").textContent = anchor ? "around " + anchor.name : "around this render (keep one to anchor Nearby)";
+  return anchor;
+}
+const nearStep = {};  // world -> target distance -> the slider step that has been landing near it
+$("nearby").onclick = () => nearby(0);
+function nearby(tries) {
   if (!world) return;
-  const size = +$("nearSize").value || 0.07;
-  for (const k of world.knobs) if (k.kind !== "choice") knobs[k.id] = fromPos(k, toPos(k, knobs[k.id]) + size * gauss());
-  drawKnobs(); save(); doRender("nearby");
-};
+  const a = anchorNow(), here = current && current.world === world.id ? current : null;
+  const ref = a || here;  // a keep, else the last render (measured on the reading on screen)
+  const target = +$("nearSize").value || 0.2, from = ref ? ref.knobs : knobs;
+  const steps = nearStep[world.id] = nearStep[world.id] || {};
+  const step = (steps[target] || target * 0.35) * Math.pow(1.6, tries);  // starts where "a little / some / a lot" used to be, then follows what it measures
+  if (a) { startName = a.start; $("seed").value = a.seed || 0; const o = [...$("start_pt").options].find(o => o.value.slice(2) === a.start); if (o) $("start_pt").value = o.value; }
+  knobs = { ...knobs, ...from };
+  for (const k of world.knobs) if (k.kind !== "choice" && k.id !== "base") knobs[k.id] = fromPos(k, toPos(k, from[k.id]) + step * (k.nearby || 1) * gauss());
+  drawKnobs(); save();
+  doRender("nearby", { anchor: ref && { world: world.id, start: ref.start, knobs: ref.knobs, seed: ref.seed }, target, step, tries });
+}
 
 // ---------------------------------------------------------------- rendering
 let busy = false, again = false;
@@ -886,19 +914,31 @@ $("saveCur").onclick = () => {
   if (!f) { say("Render something first, then save it."); return; }
   f.classList.add("open"); f.scrollIntoView({ block: "center" }); f.querySelector("input").focus();
 };
-let origin = "";  // how the knobs got here, for the render's label: "surprise", "nearby" or by hand
-async function doRender(how) {
+let origin = "", searchCtx = null;  // how the knobs got here ("surprise", "nearby", by hand) and what a search step asked for
+const heardIds = () => [...new Set([...history.slice(0, 150).map(h => h.id), ...keptIds()])];
+async function doRender(how, ctx) {
   if (!world || !take) return;
-  if (how !== undefined) origin = how;
+  if (how !== undefined) { origin = how; searchCtx = ctx || null; }
   if (busy) { again = true; return; }  // the latest settings render as soon as this one is back
   busy = true; again = false;
-  const made = origin; origin = "";
+  const made = origin, sc = searchCtx; origin = ""; searchCtx = null;
   $("render").disabled = true;
-  const req = { take: take.id, prep: prep(), world: world.id, start: startName, knobs: { ...knobs }, seed: +$("seed").value || 0 };
+  const req = { take: take.id, prep: prep(), world: world.id, start: startName, knobs: { ...knobs }, seed: +$("seed").value || 0,
+                compare: { anchor: sc && sc.anchor, heard: heardIds() } };
   const t0 = performance.now();
   say("Rendering " + world.name + "…" + (world.status !== "ready" ? " (the first render of a world takes longer)" : ""));
   try {
     const d = await api("/api/render", req);
+    const same = (made === "surprise" || made === "nearby") && d.nearest_heard && d.nearest_heard.duplicate;
+    if (made === "nearby" && sc && d.anchor_distance) {  // follow what it measures: the next step aims closer to the distance asked for
+      const st = nearStep[req.world] = nearStep[req.world] || {};
+      st[sc.target] = clamp(sc.step * Math.pow(sc.target / Math.max(0.01, d.anchor_distance), 0.7), 0.004, 0.5);
+    }
+    if (same && !again && (!sc || sc.tries < 3)) {  // the same sound as one already heard: not shown, another draw instead (unless you changed something meanwhile)
+      busy = false; $("render").disabled = false;
+      say("Skipped one that measures the same as a render you have heard; drawing another…");
+      return made === "nearby" ? nearby((sc ? sc.tries : 0) + 1) : surprise((sc ? sc.tries : 0) + 1);
+    }
     await buffer(d.url);
     const entry = { ...d, start: req.start, origin: made };
     const dup = history.findIndex(h => h.id === d.id);
@@ -906,7 +946,8 @@ async function doRender(how) {
     history.unshift(entry);
     await setCurrent(entry);
     showReading(d.reading);
-    say((d.cached ? "Rendered before" : "Rendered in " + ((performance.now() - t0) / 1000).toFixed(1) + " s") + ". " + (playing ? "" : "Press Play (or Space)."));
+    const far = made === "nearby" && d.anchor_distance !== undefined ? " It is " + d.anchor_distance.toFixed(2) + " from " + (anchor ? anchor.name : "where it started") + " (1 is a typical pair of your renders)." : "";
+    say((d.cached ? "Rendered before" : "Rendered in " + ((performance.now() - t0) / 1000).toFixed(1) + " s") + "." + far + (same ? " It measures the same as one you have heard." : "") + " " + (playing ? "" : "Press Play (or Space)."));
   } catch (e) { say("Render failed: " + e.message, true); }
   busy = false; $("render").disabled = false;
   if (again) doRender();
@@ -920,7 +961,7 @@ async function setCurrent(h) {  // the render you hear; the one before becomes P
     readingNow = { prepared_url: h.prepared_url, reading: h.reading, prep: h.prep };
     showReading(h.reading); loadHears();
   }
-  drawHistory(); showSource(); showKeep();
+  drawHistory(); showSource(); showKeep(); anchorNow();
   if (playing && (plan(playing.which) || {}).url !== was) await switchTo(playing.which);
 }
 
@@ -1032,7 +1073,7 @@ async function toggleKeep(h) {
     say(on ? "Kept: copied to the kept folder" + (d && d.mid ? ", with the reading as MIDI" + (d.kick ? ", the kick layer" : "") + (d.loop ? " and the bars as a loop" : "") : "") + "." : "No longer kept.");
   }
   catch (e) { say("Could not keep it: " + e.message, true); }
-  drawHistory(); showKeep();
+  drawHistory(); showKeep(); anchorNow();
 }
 function showKeep() {
   const on = current && keptIds().has(current.id);

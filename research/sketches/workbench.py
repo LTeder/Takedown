@@ -39,6 +39,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import audition  # noqa: E402
 import reading  # noqa: E402
 import render  # noqa: E402
 import take_prep  # noqa: E402
@@ -228,12 +229,74 @@ def do_render(req: dict) -> dict:
                                      "(raise a knob that answers them), or choose another stretch")
                 y, held = level_render(y, sr)
                 write_wav(out, y, sr)
+                audition.save(RENDERS / f"{rid}.feat.npz", audition.features(y, sr))  # for Nearby and near-duplicates
                 take_prep.write_text(meta, json.dumps({"id": rid, "world": wid, "knobs": knobs, "seed": seed, "take": req.get("take"),
                                                        "prep": asdict(prep), "prepared": wav.stem, "reading": info, "held_back_db": held,
                                                        "seconds": round(len(y) / sr, 2), "prep_s": round(t_prep, 2), "render_s": round(t_render, 2)}))
     d = json.loads(meta.read_text())
-    log("render", cached=cached, start=str(req.get("start", ""))[:80], **{k: d[k] for k in ("id", "world", "knobs", "seed", "take", "prep", "render_s")})
-    return {**d, "url": f"/audio/render/{rid}.wav", "prepared_url": f"/audio/prepared/{d['prepared']}.wav", "cached": cached}
+    extra = compare(rid, req.get("compare"), req)
+    if req.get("reference"):  # a render made only to measure against: not heard, not logged
+        return {**d, "url": f"/audio/render/{rid}.wav", "cached": cached}
+    log("render", cached=cached, start=str(req.get("start", ""))[:80], **{k: d[k] for k in ("id", "world", "knobs", "seed", "take", "prep", "render_s")},
+        **{k: extra[k] for k in ("anchor_distance", "nearest_heard") if k in extra})
+    return {**d, "url": f"/audio/render/{rid}.wav", "prepared_url": f"/audio/prepared/{d['prepared']}.wav", "cached": cached, **extra}
+
+
+FEATS: dict[str, audition.Feature] = {}  # render id -> features, as measured once (a render id names fixed audio)
+
+
+def features_of(rid: str, make: bool = True) -> audition.Feature | None:
+    """A render's search features (audition.features), cached beside it; None when its file is gone, or not yet
+    measured and `make` is false (renders made before features were kept are measured only when asked for by name)."""
+    if not re.fullmatch(r"[0-9a-f]{20}", rid):
+        return None
+    if rid in FEATS:
+        return FEATS[rid]
+    cache = RENDERS / f"{rid}.feat.npz"
+    if cache.exists():
+        FEATS[rid] = audition.load(cache)
+        return FEATS[rid]
+    if not make:
+        return None
+    wav = RENDERS / f"{rid}.wav"
+    if not wav.exists():
+        wav = next((KEPT / (d["file"] + ".wav") for d in kept() if d.get("id") == rid), wav)
+    if not wav.exists():
+        return None
+    sr, y = render.read_mono(wav)
+    f = audition.features(y, sr)
+    audition.save(cache, f)
+    return f
+
+
+def compare(rid: str, ask, req: dict) -> dict:
+    """How far a new render is from its anchor and from the nearest render already heard (audition.distance).
+
+    The anchor is a keep's settings ({world, start, knobs, seed}) rendered on this render's take and reading, so the
+    distance is what the knobs moved and not a change of take or reading (that render is made once and cached)."""
+    if not isinstance(ask, dict):
+        return {}
+    f = features_of(rid)
+    if f is None:
+        return {}
+    out = {}
+    a = ask.get("anchor")
+    if isinstance(a, dict) and a.get("world") == req.get("world"):
+        ref = do_render({**req, "start": a.get("start", ""), "knobs": a.get("knobs"), "seed": a.get("seed", 0), "compare": None, "reference": True})
+        fa = features_of(ref["id"]) if ref["id"] != rid else f
+        out["anchor_distance"] = round(audition.distance(f, fa), 3)
+        out["anchor_render"] = ref["id"]
+    heard = [str(h) for h in (ask.get("heard") or [])[:200]]  # a render heard before is the same sound: distance 0
+    best, at = float("inf"), None
+    for h in heard:
+        fh = features_of(h, make=False)
+        if fh is not None:
+            dd = audition.distance(f, fh)
+            if dd < best:
+                best, at = dd, h
+    if at is not None:
+        out["nearest_heard"] = {"id": at, "distance": round(best, 3), "duplicate": best < audition.NEAR_DUPLICATE}
+    return out
 
 
 def dc_block(y: np.ndarray, sr: int, hz: float = 5.0) -> np.ndarray:
@@ -540,6 +603,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "worlds": [{**WORLD[w].SPEC.to_json(), "status": STATUS[w]} if w in WORLD else
                                              {"id": w, "status": STATUS.get(w, "unknown")} for w in WORLDS],
                                   "presets": presets(), "grids": list(take_prep.GRIDS), "kept": kept(), "sheets": sheets(),
+                                  "search": {"near_duplicate": audition.NEAR_DUPLICATE, "far": audition.FAR},
                                   "limits": {"min_s": take_prep.MIN_S, "max_s": take_prep.MAX_S, "speeds": take_prep.SPEEDS,
                                              "max_read_s": take_prep.MAX_READ_S}})
             if u.path == "/api/take":

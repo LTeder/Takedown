@@ -12,7 +12,13 @@ effect on it) and measured (audition.features), and only its settings, failures 
 the audio is rendered in scratch folders that are emptied as it goes, so the workbench's caches do not
 grow by thousands of files. A stopped batch resumes under the same name.
 
-When the time or count is up, the sheet: from the renders that did not fail, 24 picked for spread
+With --near-keeps, two thirds of the draws instead step from his keeps (kept renders and saved presets):
+the keep's take, reading, world, starting point and variation, every knob moved as Nearby moves it. Its
+sheet is two thirds near his keeps (picked for spread, none a near-duplicate of its keep) and a third far
+from all of them (at least a typical pair from every keep), so the search never only gives back what he
+already likes (`docs/DECISIONS.md`, "Search never models taste").
+
+Without it, when the time or count is up, the sheet: from the renders that did not fail, 24 picked for spread
 (audition.spread) and 24 drawn at random from the rest of the same pool, rendered again into the
 workbench, shuffled together and written to out/workbench/sheets/NAME.json. The page lists the sheet
 without saying which half a render came from. His keeps answer the sheet's question: does picking for
@@ -48,6 +54,7 @@ import world_api  # noqa: E402
 
 SHEET_FORMAT = {"format": "takedown-sheet", "version": 1}
 QUESTION = "Does picking for spread find more keepers than picking at random?"
+NEAR_QUESTION = "Two thirds of these step from sounds you kept, a third are far from all of them."
 
 
 def quiet(*_a, **_k) -> None:
@@ -57,9 +64,37 @@ def quiet(*_a, **_k) -> None:
 # ------------------------------------------------------------------ drawing settings
 
 
-def draw(i: int, seed: int, takes: list[tuple[str, float]], specs: dict) -> dict:
-    """The i-th random setting of the batch: the same i and seed always give the same setting."""
+def keeps() -> list[dict]:
+    """His keeps as settings to step from: kept renders, then saved presets that name the render they came from."""
+    out = []
+    for d in workbench.kept():
+        out.append({"id": d["id"], "wav": workbench.KEPT / f"{d['file']}.wav", **{k: d[k] for k in ("take", "prep", "world", "knobs", "seed")}, "start": d.get("start", "")})
+    for wid, ps in workbench.presets().items():
+        for pr in ps:
+            wav = workbench.RENDERS / f"{pr.get('render', '')}.wav"
+            if wav.exists():
+                out.append({"id": pr["render"], "wav": wav, **{k: pr[k] for k in ("take", "prep", "world", "knobs", "seed")}, "start": pr["name"]})
+    return [k for k in out if k["world"] in workbench.WORLD and Path(k["wav"]).exists()]
+
+
+def near(i: int, seed: int, ks: list[dict], specs: dict, step: float = 0.07) -> dict:
+    """The i-th step from a keep: its take, reading, world, starting point and variation, every knob moved as Nearby moves it."""
+    rng = np.random.default_rng([seed, i, 7])
+    k = ks[int(rng.integers(len(ks)))]
+    spec = specs[k["world"]]
+    knobs = dict(k["knobs"])
+    for kn in spec.knobs:
+        if kn.kind != "choice":
+            knobs[kn.id] = kn.from_pos(kn.to_pos(knobs[kn.id]) + step * kn.nearby * rng.standard_normal())
+    return {"take": k["take"], "prep": dict(k["prep"]), "world": k["world"], "start": k["start"], "knobs": knobs, "seed": k["seed"],
+            "kind": "near", "keep": k["id"]}
+
+
+def draw(i: int, seed: int, takes: list[tuple[str, float]], specs: dict, ks: list[dict] | None = None) -> dict:
+    """The i-th setting of the batch: the same i and seed always give the same setting. With keeps, two thirds step from them."""
     rng = np.random.default_rng([seed, i])
+    if ks and rng.random() < 2 / 3:
+        return near(i, seed, ks, specs)
     tid, length = takes[int(rng.integers(len(takes)))]
     speed = float(np.round(np.exp(rng.uniform(np.log(0.5), np.log(2.0))), 2))
     crop = float(np.clip(rng.uniform(6.0, 15.0) * speed, take_prep.MIN_S + 0.5, min(take_prep.MAX_S, length - 0.5)))
@@ -82,7 +117,7 @@ def draw(i: int, seed: int, takes: list[tuple[str, float]], specs: dict) -> dict
         knobs[k.id] = str(rng.choice(k.choices)) if k.kind == "choice" else k.from_pos(rng.random())
     return {"take": tid, "prep": {"start": start, "end": end, "grid": grid, "strength": strength, "swing": swing, "bpm": 0.0,
                                   "speed": speed, "transpose": transpose},
-            "world": wid, "start": name, "knobs": knobs, "seed": int(rng.integers(1, 100000))}
+            "world": wid, "start": name, "knobs": knobs, "seed": int(rng.integers(1, 100000)), "kind": "random"}
 
 
 # ------------------------------------------------------------------ workers
@@ -110,6 +145,7 @@ def read_render(path: Path) -> tuple[int, np.ndarray]:
 def work(job: tuple[int, dict]) -> dict:
     i, req = job
     rec = {"i": i, **req}
+    req = {k: v for k, v in req.items() if k not in ("kind", "keep")}
     t = time.time()
     try:
         d = workbench.do_render(req)
@@ -153,6 +189,11 @@ def run(a: argparse.Namespace) -> None:
     workbench.load_worlds()
     specs = {w: m.SPEC for w, m in workbench.WORLD.items()}
     takes = golden_takes()
+    ks = keeps() if a.near_keeps else None
+    if a.near_keeps:
+        if not ks:
+            raise SystemExit("--near-keeps: no keeps yet (kept renders, or presets saved from a render)")
+        print(f"stepping from {len(ks)} keeps for two thirds of the draws")
     deadline = time.time() + a.hours * 3600
     left = a.count - len(done) if a.count else None
     t0, n_new, fails = time.time(), 0, Counter()
@@ -167,7 +208,7 @@ def run(a: argparse.Namespace) -> None:
         try:
             while True:
                 while more() and len(flying) < 2 * a.jobs:
-                    flying.add(ex.submit(work, (nxt, draw(nxt, a.seed, takes, specs))))
+                    flying.add(ex.submit(work, (nxt, draw(nxt, a.seed, takes, specs, ks))))
                     nxt += 1
                 if not flying:
                     break
@@ -193,6 +234,23 @@ def run(a: argparse.Namespace) -> None:
     make_sheet(a, here)
 
 
+def pick_near_far(a: argparse.Namespace, ok: list[dict], feats: list, rng) -> list[tuple[dict, str]]:
+    """Two thirds near his keeps, picked for spread, none a near-duplicate of its keep; a third far from every keep, picked for spread."""
+    ks = keeps()
+    kf = {k["id"]: audition.features(*reversed(render.read_mono(Path(k["wav"])))) for k in ks}
+    n_near = round(a.per_half * 2 * 2 / 3)
+    n_far = a.per_half * 2 - n_near
+    near_i = [j for j, r in enumerate(ok) if r.get("kind") == "near" and r.get("keep") in kf
+              and audition.distance(feats[j], kf[r["keep"]]) >= audition.NEAR_DUPLICATE]
+    far_d = {j: min(audition.distance(feats[j], f) for f in kf.values()) for j, r in enumerate(ok) if r.get("kind") != "near"}
+    far_i = [j for j, d in far_d.items() if d >= audition.FAR] or sorted(far_d, key=far_d.get, reverse=True)[: 4 * n_far]
+    print(f"near pool {len(near_i)}, far pool {len(far_i)} (at least {audition.FAR} from every keep)")
+    if len(near_i) < n_near or len(far_i) < n_far:
+        raise SystemExit("too few renders near or far for a sheet: run longer")
+    pick = lambda idx, n: [idx[j] for j in audition.spread([feats[i] for i in idx], n, first=int(rng.integers(len(idx))))]  # noqa: E731
+    return [(ok[j], "near") for j in pick(near_i, n_near)] + [(ok[j], "far") for j in pick(far_i, n_far)]
+
+
 def make_sheet(a: argparse.Namespace, here: Path) -> None:
     recs = [json.loads(line) for line in (here / "pool.jsonl").open()]
     ok = [r for r in recs if not r["failures"] and (here / "features" / f"{r['i']}.npz").exists()]
@@ -203,10 +261,16 @@ def make_sheet(a: argparse.Namespace, here: Path) -> None:
         raise SystemExit(f"too few renders for a sheet ({len(ok)}, need {2 * half}): run longer")
     feats = [audition.load(here / "features" / f"{r['i']}.npz") for r in ok]
     rng = np.random.default_rng([a.seed, 1_000_003])
-    spread = audition.spread(feats, half, first=int(rng.integers(len(ok))))
-    rest = [j for j in range(len(ok)) if j not in set(spread)]
-    random = [int(j) for j in rng.choice(rest, size=half, replace=False)]
-    picked = [(ok[j], "spread") for j in spread] + [(ok[j], "random") for j in random]
+    if a.near_keeps:
+        workbench.set_out(a.out)
+        picked = pick_near_far(a, ok, feats, rng)
+        question = NEAR_QUESTION
+    else:
+        spread = audition.spread(feats, half, first=int(rng.integers(len(ok))))
+        rest = [j for j in range(len(ok)) if j not in set(spread)]
+        random = [int(j) for j in rng.choice(rest, size=half, replace=False)]
+        picked = [(ok[j], "spread") for j in spread] + [(ok[j], "random") for j in random]
+        question = QUESTION
     print("rendering the sheet into the workbench…")
     workbench.set_out(a.out)
     workbench.log = quiet
@@ -218,17 +282,17 @@ def make_sheet(a: argparse.Namespace, here: Path) -> None:
         d = workbench.do_render(req)
         items.append({"id": d["id"], "group": group, "start": r["start"], "pool_i": r["i"]})
     order = rng.permutation(len(items))
-    sheet = {**SHEET_FORMAT, "name": a.name, "made": datetime.now().isoformat(timespec="seconds"), "question": QUESTION,
+    sheet = {**SHEET_FORMAT, "name": a.name, "made": datetime.now().isoformat(timespec="seconds"), "question": question,
              "items": [items[k] for k in order],
              "pool": {"rendered": len(recs), "ok": len(ok), "failed": dict(failed),
                       "worlds": dict(Counter(r["world"] for r in ok)), "seed": a.seed}}
-    spread_sub = [feats[j] for j in spread]
-    random_sub = [feats[j] for j in random]
+    by_i = {r["i"]: j for j, r in enumerate(ok)}
     closest = lambda fs: min(audition.distance(x, y) for k, x in enumerate(fs) for y in fs[k + 1 :])  # noqa: E731
-    sheet["pool"]["closest_pair"] = {"spread": round(closest(spread_sub), 3), "random": round(closest(random_sub), 3)}
+    groups = sorted({g for _, g in picked})
+    sheet["pool"]["closest_pair"] = {g: round(closest([feats[by_i[r["i"]]] for r, gg in picked if gg == g]), 3) for g in groups}
     take_prep.write_text(workbench.OUT / "sheets" / f"{a.name}.json", json.dumps(sheet, indent=1) + "\n")
-    print(f"sheet {a.name}: {len(items)} renders; closest pair, spread {sheet['pool']['closest_pair']['spread']}, "
-          f"random {sheet['pool']['closest_pair']['random']} (1.0 is a typical pair of his renders)")
+    print(f"sheet {a.name}: {len(items)} renders; closest pair within each group: "
+          + ", ".join(f"{g} {v}" for g, v in sheet["pool"]["closest_pair"].items()) + " (1.0 is a typical pair of his renders)")
 
 
 def tally(a: argparse.Namespace) -> None:
@@ -237,7 +301,7 @@ def tally(a: argparse.Namespace) -> None:
     kept = {d.get("id") for d in workbench.kept()}
     by = Counter(it["group"] for it in sheet["items"] if it["id"] in kept)
     n = Counter(it["group"] for it in sheet["items"])
-    print(f"{sheet['question']}\nkept: spread {by['spread']} of {n['spread']}, random {by['random']} of {n['random']}")
+    print(sheet["question"] + "\nkept: " + ", ".join(f"{g} {by[g]} of {n[g]}" for g in sorted(n)))
     worlds = Counter(json.loads((workbench.RENDERS / f"{it['id']}.json").read_text())["world"]
                      for it in sheet["items"] if it["id"] in kept and (workbench.RENDERS / f"{it['id']}.json").exists())
     if worlds:
@@ -252,7 +316,8 @@ def main() -> None:
     ap.add_argument("--name", default=f"overnight-{datetime.now():%Y-%m-%d}")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out", type=Path, default=workbench.OUT, help="the workbench's folder (default %(default)s)")
-    ap.add_argument("--per-half", type=int, default=24, help="renders picked for spread, and as many at random (default %(default)s)")
+    ap.add_argument("--per-half", type=int, default=24, help="renders picked for spread, and as many at random (default %(default)s); a sheet is twice this")
+    ap.add_argument("--near-keeps", action="store_true", help="two thirds of the draws step from his keeps; the sheet is two thirds near them, a third far")
     ap.add_argument("--sheet-only", action="store_true", help="make the sheet from the pool already rendered")
     ap.add_argument("--tally", metavar="NAME", help="count his keeps on a sheet, by half")
     a = ap.parse_args()
