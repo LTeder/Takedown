@@ -222,6 +222,7 @@ def do_render(req: dict) -> dict:
                 y = np.asarray(y, dtype=np.float64)
                 if not np.all(np.isfinite(y)):
                     raise RuntimeError("the world returned NaN or infinity")
+                y = bar_tail(y, sr, info)
                 if np.abs(y).max() < 1e-6:
                     raise ValueError("these settings made no sound from this stretch: some settings need your hits or your hum to play them "
                                      "(raise a knob that answers them), or choose another stretch")
@@ -242,6 +243,21 @@ def dc_block(y: np.ndarray, sr: int, hz: float = 5.0) -> np.ndarray:
 
     r = np.exp(-2 * np.pi * hz / sr)
     return lfilter([1.0, -1.0], [1.0, -r], y, axis=0)
+
+
+def bar_tail(y: np.ndarray, sr: int, info: dict) -> np.ndarray:
+    """A render of whole bars ends with its tail: as long as the bars plus the room tone after them, the first
+    half of the tail left to ring and the second faded to silence."""
+    if not info.get("bars_s"):
+        return y
+    end = int(round((info["bars_s"] + info.get("tail_s", 0.0)) * sr))
+    if len(y) < end:
+        y = np.concatenate([y, np.zeros((end - len(y),) + y.shape[1:])])
+    y = y[:end].copy()
+    a = int(round((info["bars_s"] + info.get("tail_s", 0.0) / 2) * sr))
+    w = np.cos(np.linspace(0, np.pi / 2, end - a)) ** 2
+    y[a:end] *= w[:, None] if y.ndim == 2 else w
+    return y
 
 
 def level_render(y: np.ndarray, sr: int) -> tuple[np.ndarray, float]:
@@ -344,6 +360,12 @@ def layer(pid: str, root) -> dict:
             "roles": {role: sum(h["role"] == role for h in r["hits"]) for role in reading.GM}}
 
 
+def reading_summary(pid: str) -> dict:
+    """What the page needs of a reading: its key and how many hits of each role."""
+    r = read_prepared(pid)
+    return {"key": r.get("key"), "roles": {role: sum(h["role"] == role for h in r["hits"]) for role in reading.GM}, "notes": len(r["notes"])}
+
+
 def kept() -> list[dict]:
     out = []
     for p in sorted(KEPT.glob("*.json")):
@@ -364,7 +386,7 @@ def keep(req: dict) -> list[dict]:
         return kept()
     if not req.get("keep"):
         for d in old:
-            for suffix in (".wav", ".json", ".mid", ".kick.wav"):
+            for suffix in (".wav", ".json", ".mid", ".kick.wav", ".loop.wav"):
                 (KEPT / (d["file"] + suffix)).unlink(missing_ok=True)
     else:
         if not ((RENDERS / f"{rid}.json").exists() and (RENDERS / f"{rid}.wav").exists()):
@@ -372,19 +394,31 @@ def keep(req: dict) -> list[dict]:
         d = json.loads((RENDERS / f"{rid}.json").read_text())
         name = WORLD[d["world"]].SPEC.name if d["world"] in WORLD else d["world"]
         start = re.sub(r"[^A-Za-z0-9]+", "-", str(req.get("start", "")))[:40].strip("-")
+        tag = re.sub(r"[^A-Za-z0-9#]+", "-", str(req.get("tag", "")))[:40].strip("-").replace("#", "s")  # tempo, key and bars, for Media Explorer
         stamp = datetime.now()
-        file = re.sub(r"-+", "-", f"{name}-{start}-{stamp:%Y-%m-%d-%H%M%S}-{rid[:6]}".replace(" ", "-")).lower()
+        file = re.sub(r"-+", "-", f"{name}-{start}-{tag}-{stamp:%Y-%m-%d-%H%M%S}-{rid[:6]}".replace(" ", "-")).lower()
         KEPT.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(RENDERS / f"{rid}.wav", KEPT / f"{file}.wav")
         extra = {}
         try:  # the reading as MIDI, and the kick layer, beside the render (the prepared take may have been cleared)
             r = read_prepared(d["prepared"])
-            bpm = float(req.get("bpm") or 0) or float((d.get("reading") or {}).get("bpm") or 0) or 120.0
+            rd = d.get("reading") or {}
+            bpm = float(rd.get("read_bpm") or 0) or float(req.get("bpm") or 0) or 120.0  # the tempo of the take as read
             reading.write_mid(KEPT / f"{file}.mid", r, bpm)
             extra["mid"] = f"{file}.mid"
             if any(h["role"] == "kick" for h in r["hits"]):
                 shutil.copyfile(HEARS / (layer(d["prepared"], req.get("root"))["url"].split("/")[-1]), KEPT / f"{file}.kick.wav")
                 extra["kick"] = f"{file}.kick.wav"
+            if rd.get("bars_s"):  # the bars as a loop: the tail folded onto the start
+                from scipy.io import wavfile
+
+                sr, y = wavfile.read(KEPT / f"{file}.wav")
+                y = y.astype(np.float64) / 32768.0
+                n = int(round(rd["bars_s"] * sr))
+                lp, tail = y[:n].copy(), y[n:]
+                lp[: min(len(tail), n)] += tail[: min(len(tail), n)]
+                write_wav(KEPT / f"{file}.loop.wav", lp, sr)
+                extra["loop"] = f"{file}.loop.wav"
         except (OSError, ValueError) as e:
             extra["export_note"] = f"no MIDI or kick layer: {e}"
         take_prep.write_text(KEPT / f"{file}.json", json.dumps({**d, "file": file, "start": str(req.get("start", ""))[:80],
@@ -517,6 +551,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(hears(q.get("prepared", "")))
             if u.path == "/api/layer":
                 return self.json(layer(q.get("prepared", ""), q.get("root")))
+            if u.path == "/api/reading":
+                return self.json(reading_summary(q.get("prepared", "")))
             m = re.fullmatch(r"/audio/(render|prepared)/([0-9a-f]{20})\.wav", u.path)
             if m:
                 path = (RENDERS if m[1] == "render" else take_prep.OUT) / f"{m[2]}.wav"
@@ -607,8 +643,13 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--no-warm", action="store_true", help="skip rendering each world once at start")
     ap.add_argument("--out", type=Path, default=OUT, help="where renders, presets, kept renders and the log go (default %(default)s)")
+    ap.add_argument("--export", type=Path, help="where kept renders go instead of OUT/kept: a folder Reaper's Media Explorer shows")
     a = ap.parse_args()
     set_out(a.out.resolve())
+    if a.export:
+        global KEPT
+        KEPT = a.export.expanduser().resolve()
+        print(f"kept renders go to {KEPT}")
     sys.stdout.reconfigure(line_buffering=True)  # its lines show as they happen, also when logged to a file
     check_page()
     if not world_api.BIN.exists():

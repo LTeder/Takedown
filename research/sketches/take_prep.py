@@ -44,6 +44,8 @@ HERE = Path(__file__).resolve().parent
 CODE = hashlib.blake2b("".join(world_api.file_key(HERE / f) for f in ("take_prep.py", "world_api.py", "render.py")).encode(), digest_size=10).hexdigest()
 PRE = 0.005  # a slice starts this long before its onset, so the attack moves whole
 FADE = 0.004
+TAIL_S = 2.0  # room tone after the last bar, for a world to ring out over
+BARS = (0, 1, 2, 4, 8, 16)
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,8 @@ class Prep:
     bpm: float = 0.0  # 0 finds the tempo from the onsets
     speed: float = 1.0  # SPEEDS, faster without changing pitch
     transpose: float = 0.0  # semitones, -12..12, without changing speed
+    fit_bpm: float = 0.0  # a track's tempo: when set, the speed is the one that brings the take's tempo to it, and `speed` is ignored
+    bars: float = 0.0  # when set, the take as read is this many whole 4/4 bars from the beat nearest the crop's start, then a tail
 
     def check(self, length_s: float) -> Prep:
         if not (0 <= self.start < self.end <= length_s + 0.05):  # the page rounds to 0.1 s
@@ -74,6 +78,10 @@ class Prep:
             raise ValueError(f"at {self.speed:.2f}× the stretch would last {(self.end - self.start) / self.speed:.0f} s: crop it to {MAX_READ_S * self.speed:.0f} s or less")
         if not (self.bpm == 0 or 40 <= self.bpm <= 240):
             raise ValueError(f"bpm {self.bpm} is outside 40 to 240 (0 finds it)")
+        if not (self.fit_bpm == 0 or 40 <= self.fit_bpm <= 240):
+            raise ValueError(f"a track's tempo {self.fit_bpm} is outside 40 to 240 (0 for none)")
+        if self.bars not in BARS:
+            raise ValueError(f"bars is one of {BARS} (0 keeps the crop)")
         return self
 
 
@@ -118,12 +126,13 @@ def find_bpm(onsets: np.ndarray, dur: float) -> float:
     return float(bpms[int(np.argmax(score))])
 
 
-def grid_times(onsets: np.ndarray, step: float, swing: float, dur: float, beat: float) -> np.ndarray:
+def grid_times(onsets: np.ndarray, step: float, swing: float, dur: float, beat: float, beat_at: float | None = None) -> np.ndarray:
     """Grid lines `step` apart, phased to sit under the most onsets.
 
     Swing delays every second line counted from the beat (the line of each beat's group that sits
     under the most onsets at the beat's period), so it lands on the off-beats wherever the crop
-    starts. A triplet grid is not swung.
+    starts. A triplet grid is not swung. With `beat_at`, a beat sits there and nothing is searched for
+    (a take cut to whole bars starts on its beat).
     """
 
     def phase(period: float, cands: np.ndarray) -> float:
@@ -134,7 +143,9 @@ def grid_times(onsets: np.ndarray, step: float, swing: float, dur: float, beat: 
             return float(np.exp(-((d / sig) ** 2)).sum())
         return float(cands[int(np.argmax([fit(c) for c in cands]))])
 
-    if len(onsets) == 0:
+    if beat_at is not None:
+        ph = beat_at
+    elif len(onsets) == 0:
         ph = 0.0
     else:
         ph = phase(step, np.linspace(0, step, 200, endpoint=False))
@@ -144,7 +155,7 @@ def grid_times(onsets: np.ndarray, step: float, swing: float, dur: float, beat: 
             ph += float(d[near].mean())
     per_beat = beat / step
     straight = abs(per_beat - round(per_beat)) < 1e-6 and round(per_beat) % 3 != 0
-    if straight and len(onsets) and round(per_beat) > 1:  # which of the lines in a beat is the beat
+    if beat_at is None and straight and len(onsets) and round(per_beat) > 1:  # which of the lines in a beat is the beat
         ph = phase(beat, ph + step * np.arange(round(per_beat)))
     k = np.arange(int(np.floor((0 - ph) / step)) - 1, int(np.ceil((dur - ph) / step)) + 2)
     lines = ph + k * step
@@ -246,43 +257,88 @@ def key(source: Path, prep: Prep) -> str:
     return h.hexdigest()
 
 
+def bar_window(onsets: np.ndarray, crop_start: float, crop_s: float, bpm: float, bars: float, take_s: float) -> tuple[float, float]:
+    """Where whole bars start and how long they last, in seconds of the take: from the beat nearest the crop's start
+    (the beat phased to the crop's onsets, as quantise phases its grid), `bars` bars of four beats at `bpm`."""
+    beat = 60.0 / bpm
+    lines = grid_times(onsets, beat, 0.0, crop_s, beat=beat)
+    a = crop_start + float(lines[np.argmin(np.abs(lines))])
+    if a < 0:
+        a += beat
+    length = bars * 4 * beat
+    if a + length > take_s + 1e-9:
+        raise ValueError(f"{bars:.0f} bars at {bpm:.1f} BPM need {length:.1f} s from {a:.1f} s, past the take's end: start earlier or choose fewer bars")
+    return a, length
+
+
+def onsets_in(x: np.ndarray, name: str) -> np.ndarray:
+    """The analyser's picked onsets in `x`, seconds from its start (peak-normalised first: it reads levels against the take's own floor)."""
+    tmp = OUT / f"{name}.{os.getpid()}.{threading.get_ident()}.wav"
+    write(tmp, x / max(1e-9, np.abs(x).max()) * 0.9)
+    try:
+        _, picked = world_api.analysis(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return np.asarray(picked["time_s"], float) if len(picked) else np.zeros(0)
+
+
 def prepare(source: Path, prep: Prep) -> tuple[Path, dict]:
     """The prepared take for `source` read with `prep`: its path (cached) and what was done."""
     out = OUT / f"{key(source, prep)}.wav"
     info_path = out.with_suffix(".json")
     if out.exists() and info_path.exists():
         return out, json.loads(info_path.read_text())
-    x = load(source)
-    prep.check(len(x) / SR)
-    x = x[int(prep.start * SR) : int(prep.end * SR)]
+    whole = load(source)
+    prep.check(len(whole) / SR)
+    x = whole[int(prep.start * SR) : int(prep.end * SR)]
     if np.sqrt(np.mean(x**2)) < 1e-5:  # under -100 dBFS: levelling it would only raise the noise floor
         raise ValueError(f"the stretch from {prep.start:.1f} to {prep.end:.1f} s is silent: choose another")
     info: dict = {"seconds": len(x) / SR}
-    if prep.grid != "off":
-        tmp = OUT / f"{key(source, prep)}.crop.{os.getpid()}.{threading.get_ident()}.wav"
-        write(tmp, x / max(1e-9, np.abs(x).max()) * 0.9)  # the analyser reads levels relative to the take's own floor
-        _, picked = world_api.analysis(tmp)
-        tmp.unlink()
-        onsets = np.asarray(picked["time_s"], float) if len(picked) else np.zeros(0)
+    speed, beat_at = prep.speed, None
+    if prep.grid != "off" or prep.fit_bpm or prep.bars:
+        onsets = onsets_in(x, f"{key(source, prep)}.crop")
         bpm = prep.bpm or find_bpm(onsets, len(x) / SR)
         info.update(onsets=len(onsets), bpm=round(bpm, 2), bpm_found=prep.bpm == 0)
-        if bpm and len(onsets):
-            step = 60.0 / bpm * GRIDS[prep.grid]
-            lines = grid_times(onsets, step, prep.swing, len(x) / SR, beat=60.0 / bpm)
+        if (prep.fit_bpm or prep.bars) and not bpm:
+            raise ValueError("no tempo found in this stretch to fit or cut to bars: type or tap one, or choose a stretch with more hits")
+        counted = bpm
+        if prep.fit_bpm and bpm:  # the take's tempo counted in half or double time, whichever needs the least change of speed
+            counted = bpm * 2.0 ** round(np.log2(prep.fit_bpm / bpm))
+            speed = float(np.clip(prep.fit_bpm / counted, *SPEEDS))
+            info.update(counted_bpm=round(counted, 2), speed_fitted=round(speed, 4))
+        if prep.bars and counted:
+            a, length = bar_window(onsets, prep.start, len(x) / SR, counted, prep.bars, len(whole) / SR)
+            x = whole[int(round(a * SR)) : int(round(a * SR)) + int(round(length * SR))]
+            onsets = onsets_in(x, f"{key(source, prep)}.bars")
+            beat_at = 0.0
+            info.update(bars=int(prep.bars), bar_start=round(a, 3), seconds=len(x) / SR)
+        if prep.grid != "off" and counted and len(onsets):
+            step = 60.0 / counted * GRIDS[prep.grid]
+            lines = grid_times(onsets, step, prep.swing, len(x) / SR, beat=60.0 / counted, beat_at=beat_at)
             x, moved, went = quantise(x, onsets, lines, prep.strength)
             info["median_move_ms"] = round(moved, 1)
             info["step_ms"] = round(step * 1000, 1)
             info["hits"] = [round(float(t), 3) for t in onsets]  # for the page to draw, in seconds into the crop
             info["moved_to"] = [round(float(t), 3) for t in went]
             info["grid"] = [round(float(t), 3) for t in lines if 0 <= t <= len(x) / SR]
-        else:
+        elif prep.grid != "off":
             info["note"] = "too few onsets to find a tempo: left as played"
+        if counted:
+            info["read_bpm"] = round(counted * speed, 3)  # the tempo of the take as read, after speed
     x, filled = fill_silence(x)
     if filled:
         info["room_tone_ms"] = round(filled / SR * 1000)
-    if prep.speed != 1.0 or prep.transpose != 0.0:
-        x = time_stretch(x[None].astype(np.float32), SR, stretch_factor=prep.speed, pitch_shift_in_semitones=prep.transpose)[0].astype(np.float64)
+    if speed != 1.0 or prep.transpose != 0.0:
+        x = time_stretch(x[None].astype(np.float32), SR, stretch_factor=speed, pitch_shift_in_semitones=prep.transpose)[0].astype(np.float64)
         info["seconds"] = len(x) / SR
+    if prep.bars and info.get("read_bpm"):  # exactly the bars, then room tone to ring out over
+        n = int(round(prep.bars * 4 * 60.0 / info["read_bpm"] * SR))
+        x = np.concatenate([x[:n], np.zeros(max(0, n - len(x)))])
+        tail = room_tone(x, int(TAIL_S * SR))
+        f = int(0.01 * SR)
+        tail[:f] *= np.linspace(0, 1, f)
+        x = np.concatenate([x, tail])
+        info.update(bars_s=round(n / SR, 6), tail_s=TAIL_S, seconds=len(x) / SR)
     y, gain = render.for_listening(x, SR)
     info["gain_db"] = round(gain, 1)
     write(out, y)
@@ -348,7 +404,18 @@ def check() -> None:
     # triplet grids are not swung
     g = grid_times(on, beat / 3, 0.3, 6.0, beat=beat)
     assert np.allclose(np.diff(g), beat / 3), "a triplet grid must stay even"
-    print("take_prep check passed: strength 0 untouched, no hit lost, hits on the grid, swing on the off-beats, triplets even")
+    # whole bars start on the beat nearest the crop's start, wherever the crop starts
+    beats = 0.13 + 0.5 * np.arange(40)  # 120 BPM, first beat at 0.13 s
+    for crop_start, want in ((1.0, 1.13), (1.3, 1.13), (1.4, 1.63), (0.0, 0.13)):
+        o = beats[beats >= crop_start] - crop_start
+        a, length = bar_window(o[o < 8], crop_start, 8.0, 120.0, 2, 30.0)
+        assert abs(a - want) < 0.002 and abs(length - 4.0) < 1e-9, f"crop from {crop_start}: bars start at {a:.3f}, want {want}"
+    try:
+        bar_window(beats - 18.0, 18.0, 8.0, 120.0, 8, 25.0)
+        raise AssertionError("bars past the take's end must be refused")
+    except ValueError:
+        pass
+    print("take_prep check passed: strength 0 untouched, no hit lost, hits on the grid, swing on the off-beats, triplets even, bars on the beat")
 
 
 if __name__ == "__main__":

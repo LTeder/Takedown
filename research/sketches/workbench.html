@@ -114,6 +114,14 @@
   <section class="panel">
     <h2>2. Shape your take</h2>
     <p class="small">What the sound world hears: your take's speed, pitch and timing. These change your take before any sound is made.</p>
+    <div class="row small" style="margin-bottom:6px">
+      <b>For a track:</b>
+      <span title="Your take is sped up or slowed to this tempo (counted in half or double time, whichever changes it least)">tempo <input type="number" id="pbpm" min="40" max="240" step="0.5" placeholder="none"> BPM</span>
+      <span title="Tunes the kick layer, and Fit to key moves your pitch to it">key <select id="pkey"></select></span>
+      <button id="fitKey" title="Transpose so the key you hum in becomes the track's key (or its relative major or minor), by the smallest step">Fit to key</button>
+      <span title="Cut to whole 4/4 bars from the beat nearest your crop's start; the render rings out for two seconds after the last bar">length <select id="pbars"><option value="0">as cropped</option><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option><option value="8">8 bars</option><option value="16">16 bars</option></select></span>
+      <span id="trackNote" class="muted"></span>
+    </div>
     <div class="knobs" id="prepKnobsA"></div>
     <div class="row small" style="margin-top:12px">
       <span>Quantise to <select id="grid"></select></span>
@@ -219,7 +227,8 @@ const save = () => {
     localStorage.setItem(KEY, JSON.stringify({ take: take && take.id, crop, prepVals, grid: $("grid").value, bpm: $("bpm").value, world: world && world.id,
       knobs, start: $("start_pt").value, startName, seed: $("seed").value, current: current && current.id,
       history: history.slice(0, 300).map(h => ({ ...h, reading: h.reading && { ...h.reading, hits: undefined, moved_to: undefined, grid: undefined } })),
-      previous: previous && previous.id, source, clicks: $("ovClicks").checked, sine: $("ovSine").checked, kick: $("ovKick").checked }));
+      previous: previous && previous.id, source, clicks: $("ovClicks").checked, sine: $("ovSine").checked, kick: $("ovKick").checked,
+      pbpm: $("pbpm").value, pkey: $("pkey").value, pbars: $("pbars").value }));
   } catch (e) {}
 };
 
@@ -268,14 +277,15 @@ async function hearsOf(preparedUrl) {  // what the world hears in a prepared tak
 let playing = null;   // { which, nodes: [{src, gain, kind}], startedAt, offset, from, to }
 let source = "render";
 let readingNow = null;  // the take as read with today's settings: { prepared_url, reading, prep }, from a render or a prepare
+const effSpeed = e => (e && e.reading && e.reading.speed_fitted) || (e && e.prep && e.prep.speed) || 1;  // a track's tempo sets the speed
+const effStart = e => e && e.reading && e.reading.bar_start !== undefined ? e.reading.bar_start : (e && e.prep && e.prep.start) || 0;  // bars start on a beat
 function speedOf(which) {
   const e = which === "read" ? readingNow : which === "prev" ? previous : which === "render" ? current : null;
-  return (e && e.prep && e.prep.speed) || 1;
+  return effSpeed(e);
 }
 function startOf(which) {  // where the source's second 0 sits in the take, in seconds
   if (which === "raw") return crop.start;
-  const e = which === "read" ? readingNow : which === "prev" ? previous : current;
-  return (e && e.prep && e.prep.start) || 0;
+  return effStart(which === "read" ? readingNow : which === "prev" ? previous : current);
 }
 function levelFor(which) {  // every source at the current render's loudness (renders are -16 LUFS unless held back from clipping)
   const held = (current && current.held_back_db) || 0;
@@ -296,7 +306,7 @@ function plan(which) {  // what to play for a source: the main file, its loop sp
   if (which === "raw") return take ? { url: take.url, from: crop.start, to: crop.end } : null;
   const e = which === "read" ? readingNow : which === "prev" ? previous : current;
   if (!e) return null;
-  return { url: which === "read" ? e.prepared_url : e.url, from: 0, to: null, overlay: e.prepared_url };
+  return { url: which === "read" ? e.prepared_url : e.url, from: 0, to: (e.reading && e.reading.bars_s) || null, overlay: e.prepared_url };  // whole bars loop on the bar
 }
 function stopPlay() {
   if (!playing) return;
@@ -309,7 +319,7 @@ function stopPlay() {
   $("play").textContent = "Play";
 }
 function overlayLevel(kind) { return kind === "clicks" ? ($("ovClicks").checked ? 0.8 : 0) : kind === "sine" ? ($("ovSine").checked ? 0.8 : 0) : kind === "kick" ? ($("ovKick").checked ? 1 : 0) : 1; }
-const projRoot = () => "";  // the project's key, when one is set: the kick layer's root
+const projRoot = () => { const k = projKey(); return k ? String(k.root) : ""; };  // the track's key, when one is set: the kick layer's root
 const layerCache = new Map();
 function layerOf(preparedUrl) {
   const id = (preparedUrl || "").match(/([0-9a-f]{20})\.wav$/), root = projRoot();
@@ -629,7 +639,7 @@ function drawPrep() {
     if (k.quant) el.dataset.quant = "1";
     $(k.quant ? "prepKnobsB" : "prepKnobsA").append(el);
   }
-  quantOn();
+  quantOn(); trackShown();
 }
 function quantOn() {
   const on = $("grid").value !== "off";
@@ -674,12 +684,50 @@ async function refreshReading() {
 function prepChanged() { save(); refreshReading(); changed(); }
 function prep() {
   const grid = $("grid").value, bpm = +$("bpm").value || 0;
-  return { start: crop.start, end: crop.end, grid, strength: prepVals.strength, swing: prepVals.swing, bpm: clamp(bpm, 0, 240), speed: prepVals.speed, transpose: prepVals.transpose };
+  const fit = +$("pbpm").value || 0;
+  return { start: crop.start, end: crop.end, grid, strength: prepVals.strength, swing: prepVals.swing, bpm: clamp(bpm, 0, 240), speed: prepVals.speed, transpose: prepVals.transpose,
+           fit_bpm: fit >= 40 && fit <= 240 ? fit : 0, bars: +$("pbars").value || 0 };
 }
+const KEYS = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+function keyOptions() {
+  const sel = $("pkey"); sel.textContent = "";
+  const none = document.createElement("option"); none.value = ""; none.textContent = "none"; sel.append(none);
+  KEYS.forEach((k, i) => { for (const m of ["", "m"]) { const o = document.createElement("option"); o.value = i + m; o.textContent = k + m; sel.append(o); } });
+}
+const projKey = () => { const v = $("pkey").value; return v === "" ? null : { root: parseInt(v), minor: v.endsWith("m"), name: KEYS[parseInt(v)] + (v.endsWith("m") ? "m" : "") }; };
+function trackTag() {  // tempo, key and length, for the names of kept files
+  const p = prep(), k = projKey();
+  return [p.fit_bpm ? p.fit_bpm + "bpm" : "", k ? k.name : "", p.bars ? p.bars + "bars" : ""].filter(Boolean).join("-");
+}
+function trackShown() {  // a track's tempo sets the speed: the speed slider steps aside
+  const fit = !!prep().fit_bpm, sp = $("prepKnobsA").firstElementChild;
+  if (sp) { sp.style.opacity = fit ? 0.45 : 1; sp.title = fit ? "Set by the track's tempo" : ""; }
+  const k = projKey();
+  $("fitKey").disabled = !k;
+  $("trackNote").textContent = prep().fit_bpm || prep().bars ? "renders are cut to the track: Raw plays your crop as you made it" : "";
+}
+for (const id of ["pbpm", "pbars"]) $(id).onchange = () => { trackShown(); prepChanged(); };
+$("pkey").onchange = () => { trackShown(); save(); layerCache.clear(); restartHere(); };
+$("fitKey").onclick = async () => {
+  const k = projKey();
+  if (!k || !readingNow) return say("Set a key, and let your take be read first.");
+  try {
+    const id = readingNow.prepared_url.match(/([0-9a-f]{20})\.wav$/)[1], r = await api("/api/reading?prepared=" + id);
+    if (!r.key) return say("No hummed notes in this stretch to find a key in: transpose by ear.", true);
+    const target = r.key.minor === k.minor ? k.root : (k.root + (k.minor ? 3 : -3) + 12) % 12;  // a relative key when the modes differ
+    const shift = ((target - r.key.root + 18) % 12) - 6;
+    const t = clamp(prepVals.transpose + shift, -12, 12);
+    if (!shift) return say("Your take as read is already in " + r.key.name + ", which fits " + k.name + ".");
+    prepVals.transpose = t; drawPrep(); prepChanged();
+    say("Your hum reads as " + r.key.name + ": transposed " + (shift > 0 ? "+" : "") + shift + " to fit " + k.name + ".");
+  } catch (e) { say("Could not read the key: " + e.message, true); }
+};
 function showReading(r) {
   r = r || {};
   let t = r.note || "";
   if (r.bpm) t = r.onsets + " hits in your stretch, " + (r.bpm_found ? "tempo found: " : "tempo ") + r.bpm + " BPM" + (r.median_move_ms !== undefined ? ", hits moved " + r.median_move_ms + " ms (median)" : "");
+  if (r.speed_fitted) t += "; counted as " + r.counted_bpm + " BPM, played " + r.speed_fitted.toFixed(2) + "× to fit the track";
+  if (r.bars) t += "; " + r.bars + " bar" + (r.bars > 1 ? "s" : "") + " from " + r.bar_start.toFixed(2) + " s";
   if (r.onsets !== undefined && r.onsets < 4) t = "Only " + r.onsets + " hits in this stretch: little to quantise. " + t;
   if (r.step_ms && r.median_move_ms > r.step_ms / 4) t += ". Your timing drifts against one tempo here: a shorter stretch, a tapped tempo, or ½× / 2× fits better";
   $("found").textContent = t;
@@ -707,7 +755,7 @@ async function loadHears() {
 }
 function drawHears() {
   if (!hearsView || !readingNow || readingNow.prepared_url !== hearsView.url) return;
-  const W = hv.width, H = hv.height, n = hearsView.peaks.length, sp = readingNow.prep.speed || 1, d = hearsView.seconds, x = t => t / d * W;
+  const W = hv.width, H = hv.height, n = hearsView.peaks.length, sp = effSpeed(readingNow), d = hearsView.seconds, x = t => t / d * W;
   const r = readingNow.reading || {}, h = hearsView.hears, top = 34, wy = H * 0.55, wh = H * 0.36;
   g3.clearRect(0, 0, W, H);
   g3.fillStyle = css("--accent");
@@ -734,7 +782,7 @@ function drawHears() {
   let pen = false;
   for (const [t, f] of h.f0) { if (f > 0) { const px = x(t), py = fy(clamp(f, 50, 1000)); if (pen) g3.lineTo(px, py); else g3.moveTo(px, py); pen = true; } else pen = false; }
   g3.stroke();
-  if (playing) { const t = (takeTime() - readingNow.prep.start) / sp; if (t >= 0 && t <= d) { g3.fillStyle = css("--ink"); g3.fillRect(x(t) - 1, 0, 3, H); } }
+  if (playing) { const t = (takeTime() - effStart(readingNow)) / sp; if (t >= 0 && t <= d) { g3.fillStyle = css("--ink"); g3.fillRect(x(t) - 1, 0, 3, H); } }
 }
 
 // ---------------------------------------------------------------- worlds
@@ -891,7 +939,8 @@ function describe(h) {
     .map(k => k.label.toLowerCase() + " " + (k.kind === "choice" ? h.knobs[k.id] : fmtNum(h.knobs[k.id], k))) : [];
   const p = h.prep, reading = [];
   if (p.grid !== "off") reading.push("quantised " + p.grid + (p.strength < 1 ? " " + Math.round(p.strength * 100) + "%" : "") + (p.swing ? " swing " + Math.round(p.swing * 100) + "%" : ""));
-  if (p.speed !== 1) reading.push(p.speed.toFixed(2) + "×");
+  if (p.fit_bpm) reading.push("at " + p.fit_bpm + " BPM"); else if (p.speed !== 1) reading.push(p.speed.toFixed(2) + "×");
+  if (p.bars) reading.push(p.bars + " bar" + (p.bars > 1 ? "s" : ""));
   if (p.transpose) reading.push((p.transpose > 0 ? "+" : "") + p.transpose + " st");
   const from = String(h.start).replace(/[_-]+/g, " ");
   return { title: (spec ? spec.name : h.world) + " · " + (h.origin === "surprise" ? "surprise, from " + from : h.origin === "nearby" ? from + ", nearby" : h.origin === "again" ? from + ", recorded again" : h.origin === "sheet" ? from + ", from a sheet" : from),
@@ -978,9 +1027,9 @@ $("openKept").onclick = () => api("/api/open-kept", {}).catch(e => say(e.message
 async function toggleKeep(h) {
   const on = !keptIds().has(h.id);
   try {
-    S.kept = await api("/api/keep", { render: h.id, keep: on, start: h.start, root: projRoot() });
+    S.kept = await api("/api/keep", { render: h.id, keep: on, start: h.start, root: projRoot(), tag: trackTag(), bpm: prep().fit_bpm });
     const d = on && S.kept.find(k => k.id === h.id);
-    say(on ? "Kept: copied to the kept folder" + (d && d.mid ? ", with the reading as MIDI" + (d.kick ? " and the kick layer" : "") : "") + "." : "No longer kept.");
+    say(on ? "Kept: copied to the kept folder" + (d && d.mid ? ", with the reading as MIDI" + (d.kick ? ", the kick layer" : "") + (d.loop ? " and the bars as a loop" : "") : "") + "." : "No longer kept.");
   }
   catch (e) { say("Could not keep it: " + e.message, true); }
   drawHistory(); showKeep();
@@ -995,6 +1044,7 @@ async function loadEntry(h) {
   else setCrop(h.prep.start, h.prep.end);
   for (const k of PREP) prepVals[k.id] = h.prep[k.id];
   $("grid").value = h.prep.grid; $("bpm").value = h.prep.bpm || "";
+  $("pbpm").value = h.prep.fit_bpm || ""; $("pbars").value = String(h.prep.bars || 0);
   drawPrep();
   pickWorld(h.world, h.knobs);
   const opt = [...$("start_pt").options].find(o => o.value.slice(2) === h.start);
@@ -1069,6 +1119,10 @@ async function refreshState() {
     if (saved.prepVals) for (const k of PREP) if (typeof saved.prepVals[k.id] === "number" && saved.prepVals[k.id] >= k.lo && saved.prepVals[k.id] <= k.hi) prepVals[k.id] = saved.prepVals[k.id];
     if (S.grids.includes(saved.grid)) $("grid").value = saved.grid;
     if (typeof saved.bpm === "string" && /^\d*\.?\d*$/.test(saved.bpm)) $("bpm").value = saved.bpm;
+    keyOptions();
+    if (typeof saved.pbpm === "string" && /^\d*\.?\d*$/.test(saved.pbpm)) $("pbpm").value = saved.pbpm;
+    if ([...$("pkey").options].some(o => o.value === saved.pkey)) $("pkey").value = saved.pkey;
+    if ([...$("pbars").options].some(o => o.value === saved.pbars)) $("pbars").value = saved.pbars;
     drawPrep();
     const tid = S.takes.some(t => t.id === saved.take) ? saved.take : (S.takes[0] || {}).id;
     if (!tid) { say("No takes yet: record one or load a WAV.", true); return; }
