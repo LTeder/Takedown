@@ -162,11 +162,13 @@
     <div class="row">
       <h2 style="margin:0">4. Renders</h2>
       <span class="seg"><button id="fAll" class="on">All</button><button id="fKept">Kept</button></span>
+      <select id="fSheet" title="Sheets of renders made overnight by batch.py"><option value="">Sheets…</option></select>
       <span class="gap"></span>
       <button id="openKept" title="Show the kept renders in a folder, to drag into Reaper">Open kept folder</button>
     </div>
     <p class="small" style="margin-top:6px">Newest first, kept when you reload. <kbd>,</kbd> and <kbd>.</kbd> step to the older and newer render; <kbd>K</kbd> keeps the one you hear.
       A kept render is copied to <code>out/workbench/kept/</code> under a name that says what it is.</p>
+    <p class="small" id="sheetNote" style="display:none"></p>
     <div class="hist" id="hist"></div>
     <div class="row" style="margin-top:8px"><button id="more" style="display:none"></button></div>
   </section>
@@ -875,12 +877,14 @@ function describe(h) {
   if (p.speed !== 1) reading.push(p.speed.toFixed(2) + "×");
   if (p.transpose) reading.push((p.transpose > 0 ? "+" : "") + p.transpose + " st");
   const from = String(h.start).replace(/[_-]+/g, " ");
-  return { title: (spec ? spec.name : h.world) + " · " + (h.origin === "surprise" ? "surprise, from " + from : h.origin === "nearby" ? from + ", nearby" : h.origin === "again" ? from + ", recorded again" : from),
-           detail: [h.take.split("/").pop() + " " + mss(p.start) + "–" + mss(p.end), ...reading, ...(h.origin === "surprise" ? ["every knob random"] : diffs),
+  return { title: (spec ? spec.name : h.world) + " · " + (h.origin === "surprise" ? "surprise, from " + from : h.origin === "nearby" ? from + ", nearby" : h.origin === "again" ? from + ", recorded again" : h.origin === "sheet" ? from + ", from a sheet" : from),
+           detail: [h.take.split("/").pop() + " " + mss(p.start) + "–" + mss(p.end), ...reading, ...(h.origin === "surprise" || h.origin === "sheet" ? ["every knob random"] : diffs),
                     h.seed ? "variation " + h.seed : ""].filter(Boolean).join(" · ") };
 }
 function fromKept(d) { return { ...d, url: "/audio/render/" + d.id + ".wav", prepared_url: "/audio/prepared/" + d.prepared + ".wav" }; }
+function sheetOf(name) { return (S.sheets || []).find(s => s.name === name); }
 function listed() {
+  if (filter.startsWith("sheet:")) { const sh = sheetOf(filter.slice(6)); return sh ? sh.items.map(it => history.find(h => h.id === it.id) || it) : []; }
   if (filter === "kept") return (S.kept || []).slice().sort((a, b) => (b.kept || "").localeCompare(a.kept || "")).map(d => history.find(h => h.id === d.id) || fromKept(d));
   return history;
 }
@@ -889,6 +893,12 @@ function drawHistory() {
   const K = keptIds();
   $("fAll").textContent = "All (" + history.length + ")"; $("fKept").textContent = "Kept (" + K.size + ")";
   $("fAll").classList.toggle("on", filter === "all"); $("fKept").classList.toggle("on", filter === "kept");
+  const sh = filter.startsWith("sheet:") ? sheetOf(filter.slice(6)) : null;
+  $("fSheet").value = sh ? sh.name : ""; $("fSheet").classList.toggle("on", !!sh);
+  $("sheetNote").style.display = sh ? "block" : "none";
+  if (sh) { const k = sh.items.filter(it => K.has(it.id)).length;
+    $("sheetNote").textContent = sh.items.length + " renders made " + (sh.made || "").replace("T", " at ") + ", in no order. " + sh.question
+      + " Keep (K) the ones you would use; nothing else to mark. Kept so far: " + k + "."; }
   const box = $("hist"); box.textContent = "";
   const list = listed();
   if (!list.length) { box.innerHTML = '<p class="small">' + (filter === "kept" ? "Nothing kept yet: press ☆ Keep (or K) on a render you like." : "Nothing rendered yet.") + "</p>"; }
@@ -897,7 +907,8 @@ function drawHistory() {
     const el = document.createElement("div"); el.className = "h" + (current && current.id === h.id ? " cur" : "");
     const what = document.createElement("div"); what.className = "what";
     const d = describe(h);
-    const b = document.createElement("b"); b.textContent = (history.includes(h) ? "#" + n + " " : "") + d.title;
+    const sheetN = sh ? (sh.items.find(it => it.id === h.id) || {}).n : null;
+    const b = document.createElement("b"); b.textContent = (sheetN ? sheetN + ". " : history.includes(h) ? "#" + n + " " : "") + d.title;
     const s = document.createElement("div"); s.className = "small muted"; s.textContent = d.detail; s.title = d.detail;
     what.append(b, s);
     const acts = document.createElement("div"); acts.className = "acts";
@@ -939,6 +950,13 @@ function drawHistory() {
 $("more").onclick = () => { shown += 24; drawHistory(); };
 $("fAll").onclick = () => { filter = "all"; shown = 12; drawHistory(); };
 $("fKept").onclick = () => { filter = "kept"; shown = 12; drawHistory(); };
+$("fSheet").onchange = () => { filter = $("fSheet").value ? "sheet:" + $("fSheet").value : "all"; shown = 48; drawHistory(); };
+function sheetOptions() {
+  const sel = $("fSheet"), was = sel.value; sel.textContent = "";
+  const none = document.createElement("option"); none.value = ""; none.textContent = (S.sheets || []).length ? "Sheets…" : "No sheets yet"; sel.append(none);
+  for (const sh of S.sheets || []) { const o = document.createElement("option"); o.value = sh.name; o.textContent = sh.name + " (" + sh.items.length + ")"; sel.append(o); }
+  sel.value = was; sel.disabled = !(S.sheets || []).length;
+}
 $("openKept").onclick = () => api("/api/open-kept", {}).catch(e => say(e.message, true));
 async function toggleKeep(h) {
   const on = !keptIds().has(h.id);
@@ -1019,7 +1037,7 @@ async function refreshState() {
   for (const t of S.takes) { const o = document.createElement("option"); o.value = t.id; o.textContent = (t.kind === "golden" ? "" : "recorded: ") + t.name; sel.append(o); }
   if (was) sel.value = was;
   for (const w of S.worlds) if (world && w.id === world.id && w.knobs) world = w;
-  drawWorlds();
+  drawWorlds(); sheetOptions();
 }
 (async function init() {
   try {

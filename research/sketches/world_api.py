@@ -58,6 +58,31 @@ class Knob:
     # multiplier's 1.0 sits near the middle); "cube" (most of the travel on the small values)
     taper: str = "lin"
 
+    def to_pos(self, v: float) -> float:
+        """Where value `v` sits on the slider's travel, 0 to 1 (the page's toPos)."""
+        if self.taper == "log":
+            return float(np.log(v / self.lo) / np.log(self.hi / self.lo))
+        if self.taper == "cube":
+            return float(np.cbrt((v - self.lo) / (self.hi - self.lo)))
+        return float((v - self.lo) / (self.hi - self.lo))
+
+    def from_pos(self, p: float) -> float:
+        """The value at slider position `p`, rounded as the page rounds it (the page's fromPos)."""
+        p = min(1.0, max(0.0, float(p)))
+        if self.taper == "log":
+            v = self.lo * (self.hi / self.lo) ** p
+        elif self.taper == "cube":
+            v = self.lo + (self.hi - self.lo) * p**3
+        else:
+            v = self.lo + (self.hi - self.lo) * p
+        if self.kind == "int":
+            v = round(v)
+        elif self.step:
+            v = round((v - self.lo) / self.step) * self.step + self.lo
+        else:
+            v = float(f"{v:.4g}")
+        return min(self.hi, max(self.lo, v))
+
     def check(self, v: float | str) -> float | str:
         if self.kind == "choice":
             if v not in self.choices:

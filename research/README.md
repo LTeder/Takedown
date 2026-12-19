@@ -137,7 +137,17 @@ uv run python sketches/workbench.py        # then open http://127.0.0.1:8790 (it
 - Every world module exposes `SPEC` (its knobs: label, plain-words help, range and taper; one choice knob for its starting instrument; its named starting points) and `render(wav, knobs, seed)`; `world_api.py` defines both and caches the analysis by content. A starting point renders exactly what the world's command line renders for that setting.
 - Each world renders once at start so its compiled code is warm; a 25 s stretch then renders in 0.2 to 3.5 s. Renders run one at a time and are cached by take, settings and the world's code under `out/workbench/renders/`; prepared takes under `out/workbench/prepared/`.
 - `uv run python sketches/take_prep.py --check` checks quantise and swing on a synthetic take (no takes or CLI needed).
+- Renders have their DC taken out (a 5 Hz one-pole high-pass) before they are levelled to -16 LUFS.
 - What the founder does is the data: `out/workbench/session.jsonl` logs every render (world, starting point, knobs, seed, take, reading), keep, preset and note; kept renders are copied to `out/workbench/kept/`; presets are JSON in `out/workbench/presets/<world>/` (`"format": "takedown-preset"`, version 1).
+
+**`sketches/batch.py`: the overnight batch and its sheet.** Thousands of renders of the takes in `data/golden/` with random reading and world settings (every knob anywhere on its slider, as Surprise me), each checked for measurable failures and measured, keeping only settings, failures and features under `out/workbench/batches/NAME/` (the audio is rendered in scratch folders emptied as it goes). Then a blind sheet: 24 renders picked for spread and 24 at random from the same pool of renders that did not fail, rendered again into the workbench and shuffled into `out/workbench/sheets/NAME.json`. The workbench lists it under Sheets in the Renders panel, numbered, without saying which half a render came from; the founder keeps what he would use, and `--tally` counts his keeps by half. About 3,600 renders an hour at three at a time on this machine. A stopped batch resumes under the same name.
+
+```bash
+uv run python sketches/batch.py --hours 8          # --jobs 3, --name overnight-DATE, --seed 1, --count N, --per-half 24
+uv run python sketches/batch.py --tally NAME       # after the founder has been through the sheet
+```
+
+`audition.py` holds what the search measures: `features` and `distance` (diversity.py's timbre and motion, on a scale fixed so that 1.0 is the median pair of the founder's first 110 workbench renders), `failures` (mostly silent, clipped, DC, the take with an effect on it), `NEAR_DUPLICATE` (0.06: closer than 93% of the single-knob moves he made by hand) and `spread` (greedy farthest-point). `uv run python sketches/audition.py --calibrate [DIR]` prints the scale from a set of renders.
 
 **Measurement tools.**
 

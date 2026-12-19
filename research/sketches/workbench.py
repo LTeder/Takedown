@@ -234,10 +234,20 @@ def do_render(req: dict) -> dict:
     return {**d, "url": f"/audio/render/{rid}.wav", "prepared_url": f"/audio/prepared/{d['prepared']}.wav", "cached": cached}
 
 
+def dc_block(y: np.ndarray, sr: int, hz: float = 5.0) -> np.ndarray:
+    """A one-pole high-pass at `hz`: the feedback web's renders sat 0.02 to 0.03 below zero throughout, which
+    costs headroom and makes edits click in a DAW. At 30 Hz it takes off under 0.15 dB."""
+    from scipy.signal import lfilter
+
+    r = np.exp(-2 * np.pi * hz / sr)
+    return lfilter([1.0, -1.0], [1.0, -r], y, axis=0)
+
+
 def level_render(y: np.ndarray, sr: int) -> tuple[np.ndarray, float]:
     """The worlds page's levelling (-16 LUFS by the mid channel, soft clip above 0.7), with the gain held back
     so the loudest peak goes at most 3 dB into the clip: a render that is mostly sub-bass would otherwise be
-    pushed hard into it. Returns the audio and how many dB it was held back."""
+    pushed hard into it. DC is taken out first. Returns the audio and how many dB it was held back."""
+    y = dc_block(y, sr)
     mid = y.mean(axis=1) if y.ndim == 2 else y
     want = 10 ** ((render.TARGET_LUFS - render.lufs(mid, sr)) / 20)
     gain = min(want, 0.7 * 10 ** (3 / 20) / float(np.abs(y).max()))
@@ -332,6 +342,29 @@ def keep(req: dict) -> list[dict]:
     return kept()
 
 
+def sheets() -> list[dict]:
+    """The sheets batch.py made (out/workbench/sheets/), newest first, each with its renders as the page lists
+    them. Which half of a sheet a render came from stays in the file: the page never sees it."""
+    out = []
+    for p in sorted((OUT / "sheets").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            d = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        if d.get("format") != "takedown-sheet":
+            continue
+        items = []
+        for n, it in enumerate(d.get("items", []), 1):
+            meta = RENDERS / f"{it.get('id')}.json"
+            if not (re.fullmatch(r"[0-9a-f]{20}", str(it.get("id", ""))) and meta.exists()):
+                continue
+            r = json.loads(meta.read_text())
+            items.append({**r, "n": n, "start": str(it.get("start", "")), "origin": "sheet", "sheet": d.get("name", p.stem),
+                          "url": f"/audio/render/{r['id']}.wav", "prepared_url": f"/audio/prepared/{r['prepared']}.wav"})
+        out.append({"name": d.get("name", p.stem), "made": d.get("made", ""), "question": d.get("question", ""), "items": items})
+    return out
+
+
 def open_kept() -> None:
     """Show the kept folder in Finder, Explorer or the desktop's file manager."""
     KEPT.mkdir(parents=True, exist_ok=True)
@@ -421,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"takes": [{k: v for k, v in t.items() if k != "path"} for t in takes()],
                                   "worlds": [{**WORLD[w].SPEC.to_json(), "status": STATUS[w]} if w in WORLD else
                                              {"id": w, "status": STATUS.get(w, "unknown")} for w in WORLDS],
-                                  "presets": presets(), "grids": list(take_prep.GRIDS), "kept": kept(),
+                                  "presets": presets(), "grids": list(take_prep.GRIDS), "kept": kept(), "sheets": sheets(),
                                   "limits": {"min_s": take_prep.MIN_S, "max_s": take_prep.MAX_S, "speeds": take_prep.SPEEDS,
                                              "max_read_s": take_prep.MAX_READ_S}})
             if u.path == "/api/take":
