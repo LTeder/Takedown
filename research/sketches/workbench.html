@@ -97,6 +97,8 @@
     <div class="row">
       <select id="take"></select>
       <button id="rec">● Record</button>
+      <button id="again" title="Record 5 s after a count-in, render it with the settings below, and play the render once (R). Press again to stop.">⟳ Record again <kbd>R</kbd></button>
+      <label class="small" title="After the render plays, count in and record again, until you press Record again or Esc"><input type="checkbox" id="againLoop" checked> keep going</label>
       <div id="meter"><div></div></div>
       <label><button id="loadBtn">Load WAV…</button><input type="file" id="file" accept=".wav,audio/wav" hidden></label>
     </div>
@@ -305,7 +307,7 @@ function stopPlay() {
 }
 function overlayLevel(kind) { return kind === "clicks" ? ($("ovClicks").checked ? 0.8 : 0) : kind === "sine" ? ($("ovSine").checked ? 0.8 : 0) : 1; }
 let playAsk = 0;
-async function startPlay(which, offset) {
+async function startPlay(which, offset, once) {
   const p = plan(which);
   if (!p) return;
   const ask = ++playAsk;
@@ -321,7 +323,7 @@ async function startPlay(which, offset) {
   await ctx.resume();
   stopPlay();
   const end = p.to === null ? main.duration : Math.min(p.to, main.duration);
-  const len = Math.max(0.05, end - p.from), loop = $("loop").checked;
+  const len = Math.max(0.05, end - p.from), loop = !once && $("loop").checked;
   offset = loop ? ((offset % len) + len) % len : clamp(offset, 0, len - 0.01);
   const t0 = ctx.currentTime + 0.02, nodes = [];
   for (const [kind, buf] of [["main", main], ...over]) {
@@ -335,7 +337,9 @@ async function startPlay(which, offset) {
     nodes.push({ src, gain, kind });
   }
   playing = { which, nodes, startedAt: t0, offset, from: p.from, to: end, loop, speed: speedOf(which), takeStart: startOf(which) };
-  nodes[0].src.onended = () => { if (playing && playing.nodes[0].src === nodes[0].src) { playing = null; $("play").textContent = "Play"; } };
+  nodes[0].src.onended = () => {
+    if (playing && playing.nodes[0].src === nodes[0].src) { playing = null; $("play").textContent = "Play"; if (once && onPlayedOnce) onPlayedOnce(); }
+  };
   $("play").textContent = "Stop";
 }
 function showSource() {
@@ -443,41 +447,125 @@ function wavBytes(chunks, sr) {
   for (const c of chunks) for (let i = 0; i < c.length; i++, o += 2) v.setInt16(o, Math.max(-1, Math.min(1, c[i])) * 32767, true);
   return b;
 }
+let worklet = null;  // the recorder's processor is registered once per page: a second registration under the same name fails
+function recorderReady() {
+  if (!worklet) {
+    const code = "class R extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage({f:currentFrame,d:c.slice(0)});return true}}registerProcessor('takedown-rec',R)";
+    worklet = ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+    worklet.catch(() => { worklet = null; });
+  }
+  return worklet;
+}
+async function openMic(onChunk) {  // the microphone into the recorder; onChunk(frame, samples) for every 128 samples
+  await ctx.resume();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  await recorderReady();
+  const srcNode = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, "takedown-rec"), mute = ctx.createGain();
+  mute.gain.value = 0;
+  node.port.onmessage = e => {
+    const d = e.data.d;
+    let pk = 0; for (const x of d) pk = Math.max(pk, Math.abs(x));
+    $("meter").firstElementChild.style.width = Math.min(100, pk * 100) + "%";
+    $("meter").firstElementChild.style.background = pk > 0.98 ? css("--no") : css("--accent");
+    onChunk(e.data.f, d);
+  };
+  srcNode.connect(node).connect(mute).connect(ctx.destination);  // silent, but pulled by the graph on every browser
+  $("meter").style.display = "block";
+  return { stream, node, srcNode, mute, close() { stream.getTracks().forEach(t => t.stop()); node.port.onmessage = null; srcNode.disconnect(); node.disconnect(); mute.disconnect(); $("meter").style.display = "none"; } };
+}
+async function uploadTake(chunks, name) {
+  const r = await fetch("/api/upload", { method: "POST", headers: { "X-Name": name }, body: wavBytes(chunks, ctx.sampleRate) });
+  const d = await r.json().catch(() => ({ error: "the server sent something unreadable" }));
+  if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+  return d;
+}
 $("rec").onclick = async () => {
+  if (redo.on) stopAgain();
   if (rec) {  // stop
-    rec.stream.getTracks().forEach(t => t.stop()); rec.node.disconnect(); rec.srcNode.disconnect();
-    const { chunks } = rec; rec = null;
-    $("rec").textContent = "● Record"; $("meter").style.display = "none";
+    const { chunks } = rec; rec.mic.close(); rec = null;
+    $("rec").textContent = "● Record";
     const secs = chunks.reduce((a, c) => a + c.length, 0) / ctx.sampleRate;
     if (secs < S.limits.min_s) { say("That was under " + S.limits.min_s + " s: nothing saved."); return; }
     say("Saving the take (" + secs.toFixed(1) + " s)…");
     try {
-      const r = await fetch("/api/upload", { method: "POST", headers: { "X-Name": "recording" }, body: wavBytes(chunks, ctx.sampleRate) });
-      const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.statusText);
+      const d = await uploadTake(chunks, "recording");
       await refreshState(); await pickTake(d.id); prepChanged();
       say("Recorded " + secs.toFixed(1) + " s. Choose a stretch, then render.");
     } catch (e) { say("Could not save the recording: " + e.message, true); }
     return;
   }
   try {
-    await ctx.resume();
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-    const code = "class R extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('takedown-rec',R)";
-    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
-    const srcNode = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, "takedown-rec");
     const chunks = [];
-    node.port.onmessage = e => {
-      chunks.push(e.data);
-      let pk = 0; for (const s of e.data) pk = Math.max(pk, Math.abs(s));
-      $("meter").firstElementChild.style.width = Math.min(100, pk * 100) + "%";
-      $("meter").firstElementChild.style.background = pk > 0.98 ? css("--no") : css("--accent");
-    };
-    srcNode.connect(node);
-    rec = { stream, node, srcNode, chunks };
+    const mic = await openMic((f, d) => chunks.push(d));
+    rec = { mic, chunks };
     stopPlay();
-    $("rec").textContent = "■ Stop"; $("meter").style.display = "block";
+    $("rec").textContent = "■ Stop";
     say("Recording… press Stop when you are done.");
   } catch (e) { say("Could not open the microphone: " + e.message, true); }
+};
+
+// record again: count in, record 5 s, render with the settings on screen, play it once, and again
+const AGAIN_S = 5;
+const redo = { on: false, run: 0, mic: null, take: null };
+let onPlayedOnce = null;
+function stopAgain(why) {
+  redo.on = false; redo.run++; redo.take = null; onPlayedOnce = null;
+  if (redo.mic) { redo.mic.close(); redo.mic = null; }
+  $("again").textContent = "⟳ Record again"; $("again").classList.remove("on");
+  if (why) say(why);
+}
+function beep(at, hi) {  // a count-in click
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = hi ? 1760 : 880;
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.4, at + 0.002); g.gain.exponentialRampToValueAtTime(0.001, at + 0.08);
+  o.connect(g).connect(ctx.destination); o.start(at); o.stop(at + 0.1);
+}
+const until = t => new Promise(r => setTimeout(r, Math.max(0, (t - ctx.currentTime) * 1000)));
+async function againRound() {
+  const run = redo.run;
+  const live = () => redo.on && run === redo.run;
+  if (!world) return stopAgain("Choose a sound world first.");
+  stopPlay();
+  try {
+    if (!redo.mic) redo.mic = await openMic((f, d) => {  // stays open between rounds; keeps samples only while a round is recording
+      const t = redo.take;
+      if (!t || f + d.length <= t.from || t.n >= t.want) return;
+      const part = d.subarray(Math.max(0, t.from - f), Math.min(d.length, t.from + t.want - f));  // the samples of [from, from + want) in this chunk
+      if (part.length) { t.chunks.push(part.slice()); t.n += part.length; }
+    });
+    const t = redo.take = { chunks: [], from: Infinity, n: 0, want: Math.round(AGAIN_S * ctx.sampleRate) };
+    const step = 0.5, t0 = ctx.currentTime + 0.15;
+    for (let i = 0; i < 4; i++) beep(t0 + i * step, i === 0);
+    say("Count in: 1, 2, 3, 4, then " + AGAIN_S + " s…");
+    t.from = Math.round((t0 + 4 * step) * ctx.sampleRate);
+    await until(t0 + 4 * step);
+    if (!live()) return;
+    say("Recording " + AGAIN_S + " s…");
+    while (t.n < t.want && live()) await new Promise(r => setTimeout(r, 50));
+    redo.take = null;
+    if (!live()) return;
+    say("Rendering what you just did…");
+    const d = await uploadTake(t.chunks, "again");
+    if (!live()) return;
+    await refreshState(); await pickTake(d.id, { start: 0, end: AGAIN_S });
+    save(); refreshReading();
+    while (busy) await new Promise(r => setTimeout(r, 50));
+    const before = current;
+    await doRender("again");
+    if (!live()) return;
+    if (current === before) return stopAgain("The render failed, so recording again stopped.");
+    source = "render"; showSource();
+    onPlayedOnce = () => { if (live() && $("againLoop").checked) setTimeout(() => live() && againRound(), 400); else stopAgain("Done. Press R to record again."); };
+    await startPlay("render", 0, true);
+    say("Playing it back" + ($("againLoop").checked ? "; the next count-in follows. Esc or R stops." : "."));
+  } catch (e) { stopAgain(); say("Record again stopped: " + e.message, true); }
+}
+$("again").onclick = () => {
+  if (redo.on) return stopAgain("Stopped recording again.");
+  if (rec) return say("Stop the recording first.", true);
+  redo.on = true; redo.run++;
+  $("again").textContent = "■ Stop"; $("again").classList.add("on");
+  againRound();
 };
 $("loadBtn").onclick = e => { e.preventDefault(); $("file").click(); };
 $("file").onchange = async () => {
@@ -787,7 +875,7 @@ function describe(h) {
   if (p.speed !== 1) reading.push(p.speed.toFixed(2) + "×");
   if (p.transpose) reading.push((p.transpose > 0 ? "+" : "") + p.transpose + " st");
   const from = String(h.start).replace(/[_-]+/g, " ");
-  return { title: (spec ? spec.name : h.world) + " · " + (h.origin === "surprise" ? "surprise, from " + from : h.origin === "nearby" ? from + ", nearby" : from),
+  return { title: (spec ? spec.name : h.world) + " · " + (h.origin === "surprise" ? "surprise, from " + from : h.origin === "nearby" ? from + ", nearby" : h.origin === "again" ? from + ", recorded again" : from),
            detail: [h.take.split("/").pop() + " " + mss(p.start) + "–" + mss(p.end), ...reading, ...(h.origin === "surprise" ? ["every knob random"] : diffs),
                     h.seed ? "variation " + h.seed : ""].filter(Boolean).join(" · ") };
 }
@@ -905,6 +993,8 @@ document.addEventListener("keydown", e => {
   else if (k === ".") step(-1);
   else if (k === "s") $("surprise").onclick();
   else if (k === "n") $("nearby").onclick();
+  else if (k === "r") $("again").onclick();
+  else if (e.key === "Escape" && redo.on) stopAgain("Stopped recording again.");
 });
 function restore() {  // knobs, starting point, variation and render history from the last visit, where they still fit
   const ok = h => h && typeof h.url === "string" && /^\/audio\/render\/[0-9a-f]{20}\.wav$/.test(h.url) && typeof h.take === "string"
