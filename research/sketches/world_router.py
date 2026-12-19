@@ -1172,7 +1172,8 @@ SPEC = world_api.WorldSpec(
     ),
     starts={n: dict(base=n, section_len=1.0, contrast=1.0, bias=0.0, bright=SETTINGS[n]["bright"], hits=1.0, follow=1.0, ring=1.0, strange=1.0)
             for n in SETTINGS_ORDER},
-).tapered(section_len="log", bright="log", ring="log")
+).tapered(section_len="log", bright="log", ring="log").nearby(
+    section_len=0.25, contrast=1.3, bias=2.0, hits=0.39, ring=2.1, strange=0.52)  # Nearby scales from scan.py (docs/DECISIONS.md, "A knob must earn its place"); unlisted knobs move at 1
 
 LAST: dict = {}  # the last render's sections (for the command line's notes)
 _EX: dict = {}  # prepared excerpts by content key, newest last

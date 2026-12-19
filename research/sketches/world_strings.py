@@ -572,7 +572,7 @@ SPEC = WorldSpec(
                    "melody": SETTINGS[k].melody, "octave": SETTINGS[k].octave}
         for k in SETTINGS
     },
-).tapered(bow="log", bright="log")
+).tapered(bow="log", bright="log").nearby(bow=2.0, halo=4.0, reed=1.5, melody=0.65, octave=0.62)  # Nearby scales from scan.py (docs/DECISIONS.md, "A knob must earn its place"); unlisted knobs move at 1
 
 
 SEED_BASE = 7  # the command line's seed; render seed 0 is this one

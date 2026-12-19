@@ -580,7 +580,7 @@ SPEC = world_api.WorldSpec(
     id="loom", name="Feedback web",
     about="A web of ringing strings tuned to your hum and held right at the edge of howling, so the voice plucks, bows and chokes it.",
     knobs=KNOBS, starts=_starts(),
-).tapered(tone="log", grit="log", links="log", steer="cube", retune="cube")
+).tapered(tone="log", grit="log", links="log", steer="cube", retune="cube").nearby(width=0.25)  # Nearby scales from scan.py (docs/DECISIONS.md, "A knob must earn its place"); unlisted knobs move at 1
 
 
 def settings_of(knobs, seed: int = 0) -> tuple[dict, int]:

@@ -152,6 +152,8 @@ uv run python sketches/batch.py --hours 8 --near-keeps   # once he has keeps
 
 `audition.py` holds what the search measures: `features` and `distance` (diversity.py's timbre and motion, on a scale fixed so that 1.0 is the median pair of the founder's first 110 workbench renders), `failures` (mostly silent, clipped, DC, the take with an effect on it), `NEAR_DUPLICATE` (0.06: closer than 93% of the single-knob moves he made by hand) and `spread` (greedy farthest-point). `uv run python sketches/audition.py --calibrate [DIR]` prints the scale from a set of renders.
 
+**`sketches/scan.py`: one knob at a time.** Every continuous knob at 13 points of its travel, all else held, at the founder's keeper (a preset) and at every starting point on his keeper's beatbox stretch and a hum stretch (3,123 renders, about 20 minutes at four at a time): each knob's band around his setting, its sensitivity, its Nearby scale and whether it is flat everywhere, into `out/workbench/scan/report.json`. `--replay` measures the renders his session log names for failures and near-duplicates.
+
 **Measurement tools.**
 
 ```bash

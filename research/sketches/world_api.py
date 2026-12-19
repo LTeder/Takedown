@@ -135,6 +135,14 @@ class WorldSpec:
                 raise ValueError(f"{k.id}: a log taper needs lo > 0")
         return replace(self, knobs=tuple(replace(k, taper=tapers.get(k.id, k.taper)) for k in self.knobs))
 
+    def nearby(self, **scales: float) -> WorldSpec:
+        """The same spec with these knobs' Nearby scales set (from scan.py: under 1 for a knob a small move changes a lot)."""
+        unknown = set(scales) - {k.id for k in self.knobs if k.kind != "choice"}
+        bad = {v for v in scales.values() if not 0.1 <= v <= 10}
+        if unknown or bad:
+            raise ValueError(f"nearby: unknown or choice knobs {sorted(unknown)} or scales out of 0.1..10 {sorted(bad)}")
+        return replace(self, knobs=tuple(replace(k, nearby=scales.get(k.id, k.nearby)) for k in self.knobs))
+
     def to_json(self) -> dict:
         d = asdict(self)
         d["knobs"] = [asdict(k) for k in self.knobs]

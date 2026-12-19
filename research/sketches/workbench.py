@@ -230,15 +230,17 @@ def do_render(req: dict) -> dict:
                 y, held = level_render(y, sr)
                 write_wav(out, y, sr)
                 audition.save(RENDERS / f"{rid}.feat.npz", audition.features(y, sr))  # for Nearby and near-duplicates
+                broken = audition.failures(y, sr, render.read_mono(wav)[1])  # what the overnight batch filters; Surprise and Nearby skip it
                 take_prep.write_text(meta, json.dumps({"id": rid, "world": wid, "knobs": knobs, "seed": seed, "take": req.get("take"),
                                                        "prep": asdict(prep), "prepared": wav.stem, "reading": info, "held_back_db": held,
+                                                       "failures": broken,
                                                        "seconds": round(len(y) / sr, 2), "prep_s": round(t_prep, 2), "render_s": round(t_render, 2)}))
     d = json.loads(meta.read_text())
     extra = compare(rid, req.get("compare"), req)
     if req.get("reference"):  # a render made only to measure against: not heard, not logged
         return {**d, "url": f"/audio/render/{rid}.wav", "cached": cached}
     log("render", cached=cached, start=str(req.get("start", ""))[:80], **{k: d[k] for k in ("id", "world", "knobs", "seed", "take", "prep", "render_s")},
-        **{k: extra[k] for k in ("anchor_distance", "nearest_heard") if k in extra})
+        **{k: extra[k] for k in ("anchor_distance", "nearest_heard") if k in extra}, failures=d.get("failures", []))
     return {**d, "url": f"/audio/render/{rid}.wav", "prepared_url": f"/audio/prepared/{d['prepared']}.wav", "cached": cached, **extra}
 
 

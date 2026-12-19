@@ -929,14 +929,15 @@ async function doRender(how, ctx) {
   say("Rendering " + world.name + "…" + (world.status !== "ready" ? " (the first render of a world takes longer)" : ""));
   try {
     const d = await api("/api/render", req);
-    const same = (made === "surprise" || made === "nearby") && d.nearest_heard && d.nearest_heard.duplicate;
+    const search = made === "surprise" || made === "nearby", broken = (d.failures || []).join(", ");
+    const same = search && d.nearest_heard && d.nearest_heard.duplicate;
     if (made === "nearby" && sc && d.anchor_distance) {  // follow what it measures: the next step aims closer to the distance asked for
       const st = nearStep[req.world] = nearStep[req.world] || {};
       st[sc.target] = clamp(sc.step * Math.pow(sc.target / Math.max(0.01, d.anchor_distance), 0.7), 0.004, 0.5);
     }
-    if (same && !again && (!sc || sc.tries < 3)) {  // the same sound as one already heard: not shown, another draw instead (unless you changed something meanwhile)
+    if ((same || (search && broken)) && !again && (!sc || sc.tries < 3)) {  // heard already, or measurably broken: not shown, another draw instead (unless you changed something meanwhile)
       busy = false; $("render").disabled = false;
-      say("Skipped one that measures the same as a render you have heard; drawing another…");
+      say(same ? "Skipped one that measures the same as a render you have heard; drawing another…" : "Skipped one that measured " + broken + "; drawing another…");
       return made === "nearby" ? nearby((sc ? sc.tries : 0) + 1) : surprise((sc ? sc.tries : 0) + 1);
     }
     await buffer(d.url);
@@ -947,7 +948,7 @@ async function doRender(how, ctx) {
     await setCurrent(entry);
     showReading(d.reading);
     const far = made === "nearby" && d.anchor_distance !== undefined ? " It is " + d.anchor_distance.toFixed(2) + " from " + (anchor ? anchor.name : "where it started") + " (1 is a typical pair of your renders)." : "";
-    say((d.cached ? "Rendered before" : "Rendered in " + ((performance.now() - t0) / 1000).toFixed(1) + " s") + "." + far + (same ? " It measures the same as one you have heard." : "") + " " + (playing ? "" : "Press Play (or Space)."));
+    say((d.cached ? "Rendered before" : "Rendered in " + ((performance.now() - t0) / 1000).toFixed(1) + " s") + "." + far + (same ? " It measures the same as one you have heard." : "") + (broken ? " Measured: " + broken + "." : "") + " " + (playing ? "" : "Press Play (or Space)."));
   } catch (e) { say("Render failed: " + e.message, true); }
   busy = false; $("render").disabled = false;
   if (again) doRender();
